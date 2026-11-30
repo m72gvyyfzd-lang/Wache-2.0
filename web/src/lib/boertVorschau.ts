@@ -42,8 +42,17 @@ export interface EinzufuegenEintrag {
   kategorie: string;
   bemerkung: string;
   /** Original-Index (aus `lotsen`) des Lotsen, HINTER dem der Eintrag in
-   *  der Vorschau erscheinen soll; undefined = ans Ende der Liste. */
+   *  der Vorschau erscheinen soll; undefined = ans Ende der Liste. Bei
+   *  einem "Auto"-Eintrag (siehe autoRang) wird dieser Wert laufend neu
+   *  berechnet (siehe positioniereAutoEinfuegungen), ist also kein fester
+   *  Anker, sondern nur der zuletzt ermittelte Stand. */
   nachIndex?: number;
+  /** Nur bei "Auto"-Einfügen gesetzt: der ursprünglich gewählte Rang (z.B.
+   *  "als 5. der AFA"). Dient als feste Referenz, anhand derer die Position
+   *  (nachIndex) bei jeder Änderung der echten Bestätigung neu berechnet
+   *  wird — siehe positioniereAutoEinfuegungen. Ein Eintrag OHNE autoRang
+   *  ist ein "Man."-Eintrag mit fest gewähltem, nie neu berechnetem Anker. */
+  autoRang?: number;
 }
 
 export type KandidatZeile =
@@ -265,6 +274,69 @@ export function autoEinfuegePosition(
   }
 
   return { nachIndex, einfuegungenSpliceIndex, innerhalbAnforderung: rang <= fahrtAnforderung };
+}
+
+/**
+ * Hält die Positionen aller "Auto"-eingefügten Lotsen dynamisch aktuell:
+ * läuft komplett neu durch, sobald sich die echte Bestätigung (Häkchen der
+ * ECHTEN Lotsen bzw. "Man."-Einträge) ändert, und setzt jeden Auto-Eintrag
+ * erneut an die Position, die seinem ursprünglich gewählten Rang entspricht
+ * (siehe autoEinfuegePosition) — so bleibt ein "als 5. der AFA" auch dann
+ * an der 5. Position, wenn sich die Zusammensetzung davor durch manuelle
+ * Häkchen-Änderungen verschiebt. Mehrere Auto-Einträge werden dabei in
+ * aufsteigender Rang-Reihenfolge neu einsortiert (wie bei mehreren
+ * einzelnen Einfüge-Vorgängen hintereinander).
+ *
+ * "Man."-Einträge (ohne autoRang) sind davon unberührt: ihr Anker wurde vom
+ * User bewusst fest gewählt und wandert nie automatisch mit.
+ *
+ * Gibt zusätzlich zurück, welche Auto-Einträge aktuell innerhalb der
+ * Fahrtanforderung liegen (autoBestaetigt) — ihr Häkchen ist rein
+ * automatisch abgeleitet und für den User gesperrt (siehe FahrtPlanung.tsx:
+ * das Häkchen eines Auto-Eintrags darf nicht gleichzeitig frei togglebar
+ * UND von seiner eigenen, laufend neu berechneten Position abhängig sein —
+ * das wäre ein Zirkelbezug). Es lebt deshalb nicht in der normalen, direkt
+ * getoggelten "bestaetigt"-Menge, sondern wird dort separat hinzugefügt.
+ */
+export function positioniereAutoEinfuegungen(
+  einfuegungenEingabe: EinzufuegenEintrag[],
+  geordnet: LotseMitOrdnung[],
+  aktuelleFahrt: AktuelleFahrt,
+  jetzt: Date,
+  fahrtAnforderung: number,
+  bestaetigtEcht: ReadonlySet<string>,
+): { einfuegungen: EinzufuegenEintrag[]; autoBestaetigt: Set<string> } {
+  const manEintraege = einfuegungenEingabe.filter((e) => e.autoRang === undefined);
+  const autoEintraege = einfuegungenEingabe
+    .filter((e) => e.autoRang !== undefined)
+    .sort((a, b) => (a.autoRang as number) - (b.autoRang as number));
+
+  let ergebnis: EinzufuegenEintrag[] = [...manEintraege];
+  const autoBestaetigt = new Set<string>();
+
+  for (const auto of autoEintraege) {
+    const kandidatenZwischenstand = mergeKandidaten(geordnet, ergebnis);
+    const grenzeZwischenstand = boertGrenze(kandidatenZwischenstand, aktuelleFahrt);
+    const verhindertZwischenstand = verhinderteKandidaten(kandidatenZwischenstand, aktuelleFahrt, jetzt);
+    const effektiveAnforderung = Math.max(fahrtAnforderung, bestaetigtEcht.size + autoBestaetigt.size);
+    const platz = autoEinfuegePosition(
+      kandidatenZwischenstand,
+      ergebnis,
+      grenzeZwischenstand,
+      auto.autoRang as number,
+      effektiveAnforderung,
+      verhindertZwischenstand,
+    );
+    const positioniert: EinzufuegenEintrag = { ...auto, nachIndex: platz.nachIndex };
+    ergebnis = [
+      ...ergebnis.slice(0, platz.einfuegungenSpliceIndex),
+      positioniert,
+      ...ergebnis.slice(platz.einfuegungenSpliceIndex),
+    ];
+    if (platz.innerhalbAnforderung) autoBestaetigt.add(`n${auto.id}`);
+  }
+
+  return { einfuegungen: ergebnis, autoBestaetigt };
 }
 
 /**

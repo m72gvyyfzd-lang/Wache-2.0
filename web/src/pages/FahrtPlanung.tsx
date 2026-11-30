@@ -27,12 +27,12 @@ import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import type { AktuelleFahrt, LotsenEintrag } from "../data/types";
 import {
-  autoEinfuegePosition,
   berechneDurchgestrichen,
   boertGrenze,
   boertVorschlag,
   geschuetzteKandidaten,
   mergeKandidaten,
+  positioniereAutoEinfuegungen,
   verhinderteKandidaten,
   vorschauFahrtKlasse,
   type EinzufuegenEintrag,
@@ -174,9 +174,14 @@ export function FahrtPlanung() {
   const [vorherige, setVorherige] = useState<Partial<Werte>>(gespeichert.vorherige ?? {});
 
   // --- Bört-Vorschau (Phase 2) — siehe lib/boertVorschau.ts. Reine Vorschau,
-  // "bestaetigt" ist der einzige Zustand: ein Häkchen betrifft ausschließlich
-  // die eigene Zeile, keine automatische Nachpflege anderer Zeilen.
-  const [einfuegungen, setEinfuegungen] = useState<EinzufuegenEintrag[]>(gespeichert.einfuegungen ?? []);
+  // "bestaetigt" ist der einzige vom User direkt getoggelte Zustand: ein
+  // Häkchen betrifft ausschließlich die eigene Zeile, keine automatische
+  // Nachpflege anderer Zeilen. "einfuegungenEingabe" ist die ROHE Eingabe
+  // (Name/Kat./Bemerkung + entweder fester Anker ("Man.") oder gewählter
+  // Rang ("Auto")) — die tatsächliche Position der Auto-Einträge wird
+  // daraus laufend neu abgeleitet (siehe positioniereAutoEinfuegungen
+  // unten), nicht hier gespeichert.
+  const [einfuegungenEingabe, setEinfuegungenEingabe] = useState<EinzufuegenEintrag[]>(gespeichert.einfuegungen ?? []);
   const [bestaetigt, setBestaetigt] = useState<Set<string>>(new Set(gespeichert.bestaetigt ?? []));
   const [datenErmittelt, setDatenErmittelt] = useState(gespeichert.datenErmittelt ?? false);
   const [generiert, setGeneriert] = useState(gespeichert.generiert ?? false);
@@ -233,14 +238,14 @@ export function FahrtPlanung() {
       naechste,
       werte,
       vorherige,
-      einfuegungen,
+      einfuegungen: einfuegungenEingabe,
       bestaetigt: [...bestaetigt],
       platzhalterId,
       datenErmittelt,
       generiert,
     };
     localStorage.setItem(FAHRT_PLANUNG_KEY, JSON.stringify(daten));
-  }, [aktuelle, naechste, werte, vorherige, einfuegungen, bestaetigt, platzhalterId, datenErmittelt, generiert]);
+  }, [aktuelle, naechste, werte, vorherige, einfuegungenEingabe, bestaetigt, platzhalterId, datenErmittelt, generiert]);
 
   function handleAktuelle(fahrt: AktuelleFahrt) {
     setAktuelle(fahrt);
@@ -312,43 +317,83 @@ export function FahrtPlanung() {
   // zusammen.
   const fahrtAnforderung = anforderungAusgehend + anforderungEinkommend;
 
-  // Sind bereits MEHR Kandidaten bestätigt, als die Fahrtanforderung
-  // vorsieht, ist das ein bewusstes manuelles Override (der User nimmt
-  // gezielt mehr Lotsen in die Planung mit) — die "Auto"-Einsortierung
-  // muss sich daran orientieren, nicht an der reinen berechneten Zahl,
-  // sonst würde ein Einfügen die Zusatz-Bestätigungen wieder zurücksetzen.
-  const effektiveAnforderung = Math.max(fahrtAnforderung, bestaetigt.size);
-
   // --- Bört-Vorschau: Kandidaten = sortierte Lotsenliste (bezogen auf die
   // hier gewählte "aktuelle Fahrt") plus die "Einzufügen"-Platzhalter an
   // ihrer gewählten Position. "bestaetigt" ist reiner, direkt getoggelter
-  // Zustand — "durchgestrichen" eine reine Ableitung daraus (siehe
-  // lib/boertVorschau.ts): jeder Unbestätigte zwischen dem ersten und
-  // letzten Bestätigten, unabhängig von einer festen Anzahl.
+  // Zustand (für ECHTE Lotsen und "Man."-Einträge) — "durchgestrichen" eine
+  // reine Ableitung daraus (siehe lib/boertVorschau.ts): jeder Unbestätigte
+  // zwischen dem ersten und letzten Bestätigten, unabhängig von einer
+  // festen Anzahl.
   const geordnet = useMemo(() => sortiereUndNummeriere(lotsen, aktuelle), [lotsen, aktuelle]);
-  const kandidaten = useMemo(() => mergeKandidaten(geordnet, einfuegungen), [geordnet, einfuegungen]);
-  const grenze = useMemo(() => boertGrenze(kandidaten, aktuelle), [kandidaten, aktuelle]);
+
+  // Basis-Kandidaten OHNE Einzufügen-Einträge: Grenze/Geschützt/Verhindert
+  // hängen ausschließlich an den ECHTEN Lotsen (siehe jeweilige Funktion —
+  // Einzufügen-Zeilen werden dort stets übersprungen) und müssen deshalb
+  // unabhängig von den (davon selbst abhängigen) Auto-Positionen berechnet
+  // werden — sonst entstünde ein Zirkelbezug. Das Ergebnis ist identisch zu
+  // einer Berechnung aus den vollen Kandidaten.
+  const kandidatenOhneEinfuegen = useMemo(() => mergeKandidaten(geordnet, []), [geordnet]);
+  const grenze = useMemo(() => boertGrenze(kandidatenOhneEinfuegen, aktuelle), [kandidatenOhneEinfuegen, aktuelle]);
   // Gesperrte Zeilen: abgerufene Lotsen (stecken in einem Einsatz) und
   // alle Lotsen der aktuellen Fahrt (wechseln ohnehin geschlossen mit).
   // Sie bekommen kein Häkchen und werden nie durchgestrichen.
-  const geschuetzt = useMemo(() => geschuetzteKandidaten(kandidaten, aktuelle), [kandidaten, aktuelle]);
+  const geschuetzt = useMemo(
+    () => geschuetzteKandidaten(kandidatenOhneEinfuegen, aktuelle),
+    [kandidatenOhneEinfuegen, aktuelle],
+  );
   // "Fahrtaufmachung: Nein" (§30/FT/TA-FT, siehe lib/verhinderung.ts): kein
   // Häkchen, nie als Vorschlag — anders als geschuetzt aber weiterhin ganz
   // normal durchstreichbar (siehe verhinderteKandidaten).
-  const verhindert = useMemo(() => verhinderteKandidaten(kandidaten, aktuelle, jetzt), [kandidaten, aktuelle, jetzt]);
+  const verhindert = useMemo(
+    () => verhinderteKandidaten(kandidatenOhneEinfuegen, aktuelle, jetzt),
+    [kandidatenOhneEinfuegen, aktuelle, jetzt],
+  );
+
+  // "Auto"-Einträge laufend neu positionieren: bei jeder Änderung der
+  // echten Bestätigung (Häkchen) neu durchgerechnet, damit ein "als 5. der
+  // AFA" auch nach nachträglichen Häkchen-Änderungen noch an der 5.
+  // Position sitzt (siehe lib/boertVorschau.ts). "Man."-Einträge bleiben an
+  // ihrem fest gewählten Anker unberührt.
+  const autoPositioniert = useMemo(
+    () => positioniereAutoEinfuegungen(einfuegungenEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt),
+    [einfuegungenEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt],
+  );
+  const einfuegungen = autoPositioniert.einfuegungen;
+  const kandidaten = useMemo(() => mergeKandidaten(geordnet, einfuegungen), [geordnet, einfuegungen]);
+
+  // IDs aller "Auto"-Einträge (unabhängig davon, ob sie gerade innerhalb der
+  // Fahrtanforderung liegen): ihr Häkchen ist rein automatisch abgeleitet
+  // und für den User gesperrt — wäre es frei togglebar UND gleichzeitig von
+  // seiner eigenen, laufend neu berechneten Position abhängig, entstünde
+  // ein Zirkelbezug (Toggle ändert Anforderung → ändert Position → ändert
+  // Häkchen → ...). Deshalb leben diese IDs nie in der rohen "bestaetigt".
+  const autoEingefuegtIds = useMemo(
+    () => new Set(einfuegungenEingabe.filter((e) => e.autoRang !== undefined).map((e) => `n${e.id}`)),
+    [einfuegungenEingabe],
+  );
+  // Effektive Bestätigung für Anzeige/Ableitung: die rohe, direkt
+  // getoggelte Bestätigung PLUS die automatisch abgeleitete der
+  // Auto-Einträge (autoPositioniert.autoBestaetigt).
+  const bestaetigtEffektiv = useMemo(
+    () => new Set([...bestaetigt, ...autoPositioniert.autoBestaetigt]),
+    [bestaetigt, autoPositioniert],
+  );
+
   const durchgestrichen = useMemo(
-    () => berechneDurchgestrichen(kandidaten, bestaetigt, geschuetzt, verhindert),
-    [kandidaten, bestaetigt, geschuetzt, verhindert],
+    () => berechneDurchgestrichen(kandidaten, bestaetigtEffektiv, geschuetzt, verhindert),
+    [kandidaten, bestaetigtEffektiv, geschuetzt, verhindert],
   );
   // Positions-Auswahl für "Einzufügen" (Punkt 4.1): echte, bestätigte Lotsen
   // ("die vorgeschlagene nächste Fahrt") UND bereits bestätigte frühere
-  // "Einzufügen"-Einträge selbst — sonst ließe sich ein weiterer Lotse "aus
-  // Verhinderung" nicht hinter einen schon hinzugefügten setzen. Technisch
-  // bekommt er dabei denselben nachIndex wie der gewählte Eintrag: mehrere
-  // Einzufügen-Einträge mit gleichem nachIndex reihen sich in
-  // mergeKandidaten() ohnehin in Einfüge-Reihenfolge hintereinander ein.
-  // Durchgestrichene sind per Definition nicht bestätigt und damit schon
-  // ausgenommen.
+  // "Man."-Einzufügen-Einträge selbst — sonst ließe sich ein weiterer Lotse
+  // "aus Verhinderung" nicht hinter einen schon hinzugefügten setzen.
+  // Auto-Einträge werden bewusst NICHT als Anker angeboten: ihre Position
+  // wandert laufend mit (siehe oben), ein darauf verankerter "Man."-Eintrag
+  // würde dem nicht automatisch folgen. Technisch bekommt der neue Eintrag
+  // denselben nachIndex wie der gewählte Eintrag: mehrere Einzufügen-
+  // Einträge mit gleichem nachIndex reihen sich in mergeKandidaten()
+  // ohnehin in Einfüge-Reihenfolge hintereinander ein. Durchgestrichene
+  // sind per Definition nicht bestätigt und damit schon ausgenommen.
   const fensterLotsenOptionen = useMemo(() => {
     const optionen: { id: string; name: string; nachIndex: number | undefined }[] = [];
     // Der letzte Lotse der bestehenden Fahrt selbst ist geschützt (kein
@@ -360,15 +405,16 @@ export function FahrtPlanung() {
       optionen.push({ id: letzterBestehender.id, name: letzterBestehender.eintrag.name, nachIndex: letzterBestehender.index });
     }
     for (const z of kandidaten) {
-      if (!bestaetigt.has(z.id)) continue;
+      if (z.art === "einfuegung" && autoEingefuegtIds.has(z.id)) continue;
+      if (!bestaetigtEffektiv.has(z.id)) continue;
       if (z.art === "lotse") optionen.push({ id: z.id, name: z.eintrag.name, nachIndex: z.index });
       else optionen.push({ id: z.id, name: z.eintrag.name, nachIndex: z.eintrag.nachIndex });
     }
     return optionen;
-  }, [kandidaten, bestaetigt, grenze]);
+  }, [kandidaten, bestaetigtEffektiv, grenze, autoEingefuegtIds]);
 
   function handleVorschauGenerieren() {
-    setBestaetigt(boertVorschlag(kandidaten, grenze, fahrtAnforderung, new Set([...geschuetzt, ...verhindert])));
+    setBestaetigt(boertVorschlag(kandidaten, grenze, fahrtAnforderung, new Set([...geschuetzt, ...verhindert, ...autoEingefuegtIds])));
     // Platzhalter-Vorbereitung: ein Kandidat, dessen Bemerkung bereits "PH"
     // enthält, gilt automatisch als gesetzt (siehe Punkt 2.2.2) — wie beim
     // übrigen Erst-Vorschlag ein einmaliger Schritt, kein laufender Abgleich.
@@ -378,9 +424,10 @@ export function FahrtPlanung() {
   }
 
   /** Ein Häkchen betrifft ausschließlich die eigene Zeile — keine
-   *  automatische Auffüll- oder Verdrängungslogik. */
+   *  automatische Auffüll- oder Verdrängungslogik. Auto-Einträge haben kein
+   *  direkt togglebares Häkchen (siehe autoEingefuegtIds). */
   function toggleHaekchen(id: string) {
-    if (geschuetzt.has(id) || verhindert.has(id)) return;
+    if (geschuetzt.has(id) || verhindert.has(id) || autoEingefuegtIds.has(id)) return;
     setBestaetigt((s) => {
       const neu = new Set(s);
       if (neu.has(id)) neu.delete(id);
@@ -395,8 +442,8 @@ export function FahrtPlanung() {
     [kandidaten, durchgestrichen],
   );
   const anzahlNeu = useMemo(
-    () => einfuegungen.filter((e) => bestaetigt.has(`n${e.id}`)).length,
-    [einfuegungen, bestaetigt],
+    () => einfuegungen.filter((e) => bestaetigtEffektiv.has(`n${e.id}`)).length,
+    [einfuegungen, bestaetigtEffektiv],
   );
 
   /**
@@ -422,7 +469,7 @@ export function FahrtPlanung() {
       naechste,
       werte,
       vorherige,
-      einfuegungen,
+      einfuegungen: einfuegungenEingabe,
       bestaetigt: [...bestaetigt],
       platzhalterId,
       datenErmittelt,
@@ -434,7 +481,7 @@ export function FahrtPlanung() {
     const uebernommen = new Set<number>();
     for (const z of kandidaten) {
       if (z.art !== "lotse") continue;
-      if (bestaetigt.has(z.id)) uebernommen.add(z.index);
+      if (bestaetigtEffektiv.has(z.id)) uebernommen.add(z.index);
       else if (durchgestrichen.has(z.id)) geloescht.add(z.index);
     }
     const neu: { origIndex?: number; eintrag: LotsenEintrag }[] = [];
@@ -444,7 +491,7 @@ export function FahrtPlanung() {
       neu.push({ origIndex: i, eintrag: wechselt ? { ...l, fahrt: naechste } : l });
     });
     for (const e of einfuegungen) {
-      if (!bestaetigt.has(`n${e.id}`)) continue;
+      if (!bestaetigtEffektiv.has(`n${e.id}`)) continue;
       const neuerLotse: LotsenEintrag = {
         name: e.name,
         kategorie: e.kategorie,
@@ -468,7 +515,7 @@ export function FahrtPlanung() {
     // Planung aufräumen: alles zurück auf leer für die nächste Runde.
     setWerte({ ...LEERE_WERTE });
     setVorherige({});
-    setEinfuegungen([]);
+    setEinfuegungenEingabe([]);
     setBestaetigt(new Set());
     setPlatzhalterId(null);
     setDatenErmittelt(false);
@@ -495,7 +542,7 @@ export function FahrtPlanung() {
       if (fp.naechste) setNaechste(fp.naechste);
       setWerte({ ...LEERE_WERTE, ...fp.werte });
       setVorherige(fp.vorherige ?? {});
-      setEinfuegungen(fp.einfuegungen ?? []);
+      setEinfuegungenEingabe(fp.einfuegungen ?? []);
       setBestaetigt(new Set(fp.bestaetigt ?? []));
       setPlatzhalterId(fp.platzhalterId ?? null);
       setDatenErmittelt(fp.datenErmittelt ?? false);
@@ -515,7 +562,7 @@ export function FahrtPlanung() {
     setNaechste(folgeFahrt(aktuelleFahrt));
     setWerte({ ...LEERE_WERTE });
     setVorherige({});
-    setEinfuegungen([]);
+    setEinfuegungenEingabe([]);
     setBestaetigt(new Set());
     setPlatzhalterId(null);
     setDatenErmittelt(false);
@@ -526,15 +573,22 @@ export function FahrtPlanung() {
   /** "Man.": wie bisher — nachIndex der gewählten Option (siehe
    *  fensterLotsenOptionen) wird 1:1 übernommen, auch wenn die Option
    *  selbst ein zuvor bestätigter "Einzufügen"-Eintrag war (siehe
-   *  dortiger Kommentar). Keine Rückwirkung auf die Bestätigung.
+   *  dortiger Kommentar). Keine Rückwirkung auf die Bestätigung, der Anker
+   *  bleibt dauerhaft fest (keine laufende Neuberechnung).
    *
-   *  "Auto": die Position ergibt sich aus dem gewählten Rang (siehe
-   *  autoEinfuegePosition) — liegt er innerhalb der EFFEKTIVEN Anforderung
-   *  (siehe effektiveAnforderung: berücksichtigt ein manuelles Häkchen-
-   *  Override über die berechnete Fahrtanforderung hinaus), wird die
-   *  Bestätigung ab der Grenze mit dem neuen Kandidaten komplett neu
-   *  durchgerechnet (siehe dortiger Kommentar), sonst bleibt sie
-   *  unangetastet. */
+   *  "Auto": nur der gewählte Rang wird gespeichert (autoRang) — die
+   *  tatsächliche Position wird laufend von positioniereAutoEinfuegungen
+   *  abgeleitet (siehe dort und die Memo-Kette oben), nicht hier einmalig
+   *  berechnet. Landet der neue Eintrag innerhalb der EFFEKTIVEN
+   *  Anforderung (berücksichtigt ein manuelles Häkchen-Override über die
+   *  berechnete Fahrtanforderung hinaus), wird die Bestätigung der ECHTEN
+   *  Lotsen/"Man."-Einträge ab der Grenze komplett neu durchgerechnet —
+   *  bewusst kein chirurgischer Einzel-Tausch, der neue Lotse reiht sich so
+   *  ein, als wäre er von Anfang an Teil des Kandidatenpools gewesen, auch
+   *  auf die Gefahr hin, dass ein vorher von Hand abweichend gesetztes
+   *  Häkchen zurückgesetzt wird. Auto-Einträge selbst werden dabei aus dem
+   *  Auswahl-Pool ausgenommen (siehe autoEingefuegtIds) — ihr eigener
+   *  bestätigt-Status kommt ausschließlich aus autoBestaetigt. */
   function handleEinfuegenHinzufuegen() {
     const name = neuName.trim();
     if (!name) return;
@@ -542,22 +596,31 @@ export function FahrtPlanung() {
     if (neuModus === "auto") {
       const rang = Number(neuAutoRang);
       if (!rang) return;
-      const platz = autoEinfuegePosition(kandidaten, einfuegungen, grenze, rang, effektiveAnforderung, verhindert);
       const eintrag: EinzufuegenEintrag = {
         id: crypto.randomUUID(),
         name,
         kategorie: neuKat,
         bemerkung: neuBemerkung.trim(),
-        nachIndex: platz.nachIndex,
+        autoRang: rang,
       };
-      const neueEinfuegungen = [...einfuegungen];
-      neueEinfuegungen.splice(platz.einfuegungenSpliceIndex, 0, eintrag);
-      setEinfuegungen(neueEinfuegungen);
-      if (platz.innerhalbAnforderung) {
-        const neueKandidaten = mergeKandidaten(geordnet, neueEinfuegungen);
-        const neuVerhindert = verhinderteKandidaten(neueKandidaten, aktuelle, jetzt);
-        setBestaetigt(boertVorschlag(neueKandidaten, grenze, effektiveAnforderung, new Set([...geschuetzt, ...neuVerhindert])));
+      const neueEingabe = [...einfuegungenEingabe, eintrag];
+      const neuPositioniert = positioniereAutoEinfuegungen(neueEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt);
+      if (neuPositioniert.autoBestaetigt.has(`n${eintrag.id}`)) {
+        // Ziel-Gesamtzahl bleibt STABIL (wird durch das Einfügen nicht
+        // größer) — Grundlage ist die Lage VOR diesem Einfügen (rohe
+        // Bestätigung + bereits zuvor bestätigte Auto-Einträge). Der neue
+        // Eintrag verdrängt damit einen echten Kandidaten, statt die
+        // Gesamtzahl um eins zu erhöhen (sonst würde jedes weitere
+        // Einfügen die Bilanz künstlich aufblähen).
+        const kandidatenNeu = mergeKandidaten(geordnet, neuPositioniert.einfuegungen);
+        const effektiveAnforderungNeu = Math.max(fahrtAnforderung, bestaetigt.size + autoPositioniert.autoBestaetigt.size);
+        const autoIdsNeu = new Set(
+          neuPositioniert.einfuegungen.filter((e) => e.autoRang !== undefined).map((e) => `n${e.id}`),
+        );
+        const anzahlReal = Math.max(0, effektiveAnforderungNeu - neuPositioniert.autoBestaetigt.size);
+        setBestaetigt(boertVorschlag(kandidatenNeu, grenze, anzahlReal, new Set([...geschuetzt, ...verhindert, ...autoIdsNeu])));
       }
+      setEinfuegungenEingabe(neueEingabe);
     } else {
       const gewaehlt = fensterLotsenOptionen.find((o) => o.id === neuNachIndex);
       const eintrag: EinzufuegenEintrag = {
@@ -567,7 +630,7 @@ export function FahrtPlanung() {
         bemerkung: neuBemerkung.trim(),
         nachIndex: neuNachIndex === "" ? undefined : gewaehlt?.nachIndex,
       };
-      setEinfuegungen((liste) => [...liste, eintrag]);
+      setEinfuegungenEingabe((liste) => [...liste, eintrag]);
     }
 
     setNeuName("");
@@ -577,7 +640,7 @@ export function FahrtPlanung() {
   }
 
   function handleEinfuegenEntfernen(id: string) {
-    setEinfuegungen((liste) => liste.filter((e) => e.id !== id));
+    setEinfuegungenEingabe((liste) => liste.filter((e) => e.id !== id));
     const kid = `n${id}`;
     setBestaetigt((s) => (s.has(kid) ? new Set([...s].filter((x) => x !== kid)) : s));
     setPlatzhalterId((p) => (p === kid ? null : p));
@@ -773,8 +836,8 @@ export function FahrtPlanung() {
         <section className="fahrt-kachel boert-vorschau">
           <div className="boert-kopf">
             <h3 className="boert-kopf__titel">Bört-Vorschau</h3>
-            <span className={`boert-bilanz ${bestaetigt.size === fahrtAnforderung ? "boert-bilanz--ok" : "boert-bilanz--fehlt"}`}>
-              bestätigt {bestaetigt.size} / {fahrtAnforderung}
+            <span className={`boert-bilanz ${bestaetigtEffektiv.size === fahrtAnforderung ? "boert-bilanz--ok" : "boert-bilanz--fehlt"}`}>
+              bestätigt {bestaetigtEffektiv.size} / {fahrtAnforderung}
             </span>
           </div>
 
@@ -806,12 +869,12 @@ export function FahrtPlanung() {
                   const istEingefuegt = zeile.art === "einfuegung";
                   const eintrag = zeile.eintrag;
                   const istDurchgestrichen = durchgestrichen.has(zeile.id);
-                  const fahrtKlasse = vorschauFahrtKlasse(zeile, bestaetigt, istDurchgestrichen, naechste);
+                  const fahrtKlasse = vorschauFahrtKlasse(zeile, bestaetigtEffektiv, istDurchgestrichen, naechste);
                   // Platzhalter-Vorbereitung (Punkt 2.2.2): Lotsen der
                   // aktuellen Fahrt wechseln ohnehin geschlossen mit —
                   // für sie ist kein Platzhalter sinnvoll setzbar.
                   const gehoertAktuellerFahrt = zeile.art === "lotse" && zeile.eintrag.fahrt === aktuelle;
-                  const istBestaetigtZeile = bestaetigt.has(zeile.id);
+                  const istBestaetigtZeile = bestaetigtEffektiv.has(zeile.id);
                   if (istBestaetigtZeile) neueFahrtZaehler += 1;
                   return (
                     <tr
@@ -850,8 +913,8 @@ export function FahrtPlanung() {
                       <td className="num">
                         <input
                           type="checkbox"
-                          checked={bestaetigt.has(zeile.id)}
-                          disabled={geschuetzt.has(zeile.id) || verhindert.has(zeile.id)}
+                          checked={bestaetigtEffektiv.has(zeile.id)}
+                          disabled={geschuetzt.has(zeile.id) || verhindert.has(zeile.id) || autoEingefuegtIds.has(zeile.id)}
                           title={
                             geschuetzt.has(zeile.id)
                               ? zeile.art === "lotse" && zeile.eintrag.abgerufen
@@ -859,7 +922,9 @@ export function FahrtPlanung() {
                                 : "in der aktuellen Fahrt — wechselt ohnehin mit"
                               : verhindert.has(zeile.id)
                                 ? "verhindert (§30 / FT / TA-FT) — Fahrtaufmachung: Nein"
-                                : undefined
+                                : autoEingefuegtIds.has(zeile.id)
+                                  ? "automatisch eingefügt — Häkchen folgt der berechneten Position"
+                                  : undefined
                           }
                           onChange={() => toggleHaekchen(zeile.id)}
                         />
@@ -933,7 +998,7 @@ export function FahrtPlanung() {
             </p>
             <ul className="fahrt-dialog__punkte">
               <li>
-                {bestaetigt.size} {bestaetigt.size === 1 ? "Lotse" : "Lotsen"} in die {naechste} nehmen
+                {bestaetigtEffektiv.size} {bestaetigtEffektiv.size === 1 ? "Lotse" : "Lotsen"} in die {naechste} nehmen
               </li>
               <li>
                 {anzahlGestrichen} {anzahlGestrichen === 1 ? "Lotse fällt" : "Lotsen fallen"} raus
