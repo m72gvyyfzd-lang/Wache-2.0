@@ -25,9 +25,11 @@
  * (berechneDurchgestrichen) — jeder unbestätigte Kandidat, der POSITIONELL
  * zwischen dem ersten und dem letzten bestätigten Kandidaten liegt (nicht
  * an einer festen Anzahl/Fensterlänge festgemacht), PLUS jeder verhinderte
- * Kandidat unabhängig von seiner Position. Ändert sich die Bestätigung,
- * verschiebt sich diese Spanne automatisch mit — ohne eigenen
- * gespeicherten Zustand dafür.
+ * Kandidat bis zur Position des letzten bestätigten Kandidaten (also
+ * innerhalb der geplanten nächsten Fahrt) — verhinderte Kandidaten DAHINTER
+ * (jenseits der tatsächlichen Fahrtanforderung) bleiben Bereitschaftslotsen.
+ * Ändert sich die Bestätigung, verschiebt sich diese Spanne automatisch mit
+ * — ohne eigenen gespeicherten Zustand dafür.
  */
 import type { AktuelleFahrt, Fahrt, LotsenEintrag } from "../data/types";
 import { FAHRT_ZEILE_KLASSE } from "./lotsenOrdnung";
@@ -143,10 +145,13 @@ export function boertVorschlag(
  * Löschung, vor der die Sperre schützen soll.
  *
  * Verhinderte Kandidaten (siehe verhinderteKandidaten) werden zusätzlich
- * UNABHÄNGIG von dieser Spanne durchgestrichen: ihr Häkchen ist dauerhaft
- * gesperrt, sie können also nie bestätigt werden und fallen immer aus der
- * neuen Fahrt heraus — egal ob sie positionell vor, in oder hinter der
- * Bestätigt-Spanne liegen.
+ * bis zur Position des LETZTEN bestätigten Kandidaten durchgestrichen,
+ * auch wenn sie VOR dem ersten bestätigten Kandidaten liegen (ihr Häkchen
+ * ist dauerhaft gesperrt, sie können diese Position nie einnehmen und
+ * fallen deshalb wie jeder andere unbestätigte Kandidat innerhalb der
+ * geplanten Fahrt heraus). Liegen sie HINTER dem letzten Bestätigten —
+ * also jenseits der tatsächlichen Fahrtanforderung — bleiben sie bewusst
+ * unangetastet: sie werden (vorerst) Bereitschaftslotsen, nicht gelöscht.
  */
 export function berechneDurchgestrichen(
   kandidaten: KandidatZeile[],
@@ -166,8 +171,17 @@ export function berechneDurchgestrichen(
     const id = kandidaten[i].id;
     if (!bestaetigt.has(id) && !geschuetzt.has(id)) ergebnis.add(id);
   }
-  for (const zeile of kandidaten) {
-    if (verhindert.has(zeile.id) && !geschuetzt.has(zeile.id)) ergebnis.add(zeile.id);
+  // Verhinderte Kandidaten INNERHALB der geplanten nächsten Fahrt (bis zur
+  // Position des letzten bestätigten Kandidaten) fallen ebenfalls raus —
+  // ihr Häkchen ist dauerhaft gesperrt, sie können diese Position nie
+  // einnehmen. Verhinderte Kandidaten AUSSERHALB (hinter dem letzten
+  // Bestätigten, jenseits der tatsächlichen Fahrtanforderung) bleiben
+  // unangetastet als Bereitschaftslotsen stehen, nicht durchgestrichen.
+  if (letzte !== -1) {
+    for (let i = 0; i <= letzte; i += 1) {
+      const zeile = kandidaten[i];
+      if (verhindert.has(zeile.id) && !geschuetzt.has(zeile.id)) ergebnis.add(zeile.id);
+    }
   }
   return ergebnis;
 }
