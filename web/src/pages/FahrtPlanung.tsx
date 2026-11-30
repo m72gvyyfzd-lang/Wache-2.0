@@ -312,6 +312,13 @@ export function FahrtPlanung() {
   // zusammen.
   const fahrtAnforderung = anforderungAusgehend + anforderungEinkommend;
 
+  // Sind bereits MEHR Kandidaten bestätigt, als die Fahrtanforderung
+  // vorsieht, ist das ein bewusstes manuelles Override (der User nimmt
+  // gezielt mehr Lotsen in die Planung mit) — die "Auto"-Einsortierung
+  // muss sich daran orientieren, nicht an der reinen berechneten Zahl,
+  // sonst würde ein Einfügen die Zusatz-Bestätigungen wieder zurücksetzen.
+  const effektiveAnforderung = Math.max(fahrtAnforderung, bestaetigt.size);
+
   // --- Bört-Vorschau: Kandidaten = sortierte Lotsenliste (bezogen auf die
   // hier gewählte "aktuelle Fahrt") plus die "Einzufügen"-Platzhalter an
   // ihrer gewählten Position. "bestaetigt" ist reiner, direkt getoggelter
@@ -522,9 +529,11 @@ export function FahrtPlanung() {
    *  dortiger Kommentar). Keine Rückwirkung auf die Bestätigung.
    *
    *  "Auto": die Position ergibt sich aus dem gewählten Rang (siehe
-   *  autoEinfuegePosition) — liegt er innerhalb der Fahrtanforderung,
-   *  wird die Bestätigung ab der Grenze mit dem neuen Kandidaten komplett
-   *  neu durchgerechnet (siehe dortiger Kommentar), sonst bleibt sie
+   *  autoEinfuegePosition) — liegt er innerhalb der EFFEKTIVEN Anforderung
+   *  (siehe effektiveAnforderung: berücksichtigt ein manuelles Häkchen-
+   *  Override über die berechnete Fahrtanforderung hinaus), wird die
+   *  Bestätigung ab der Grenze mit dem neuen Kandidaten komplett neu
+   *  durchgerechnet (siehe dortiger Kommentar), sonst bleibt sie
    *  unangetastet. */
   function handleEinfuegenHinzufuegen() {
     const name = neuName.trim();
@@ -533,7 +542,7 @@ export function FahrtPlanung() {
     if (neuModus === "auto") {
       const rang = Number(neuAutoRang);
       if (!rang) return;
-      const platz = autoEinfuegePosition(kandidaten, einfuegungen, grenze, rang, fahrtAnforderung, verhindert);
+      const platz = autoEinfuegePosition(kandidaten, einfuegungen, grenze, rang, effektiveAnforderung, verhindert);
       const eintrag: EinzufuegenEintrag = {
         id: crypto.randomUUID(),
         name,
@@ -547,7 +556,7 @@ export function FahrtPlanung() {
       if (platz.innerhalbAnforderung) {
         const neueKandidaten = mergeKandidaten(geordnet, neueEinfuegungen);
         const neuVerhindert = verhinderteKandidaten(neueKandidaten, aktuelle, jetzt);
-        setBestaetigt(boertVorschlag(neueKandidaten, grenze, fahrtAnforderung, new Set([...geschuetzt, ...neuVerhindert])));
+        setBestaetigt(boertVorschlag(neueKandidaten, grenze, effektiveAnforderung, new Set([...geschuetzt, ...neuVerhindert])));
       }
     } else {
       const gewaehlt = fensterLotsenOptionen.find((o) => o.id === neuNachIndex);
@@ -784,7 +793,14 @@ export function FahrtPlanung() {
                 </tr>
               </thead>
               <tbody>
-                {kandidaten.map((zeile) => {
+                {/* Laufender Zähler für die Fahrt-#-Spalte: beginnt bei der
+                    Anzahl der bereits feststehenden (aktuelle-Fahrt-)
+                    Lotsen (= grenze) und zählt für jeden bestätigten
+                    Kandidaten eins weiter — zeigt so dessen geplante
+                    Position in der NEUEN Fahrt, nicht in seiner alten. */}
+                {(() => {
+                  let neueFahrtZaehler = grenze;
+                  return kandidaten.map((zeile) => {
                   const istEingefuegt = zeile.art === "einfuegung";
                   const eintrag = zeile.eintrag;
                   const istDurchgestrichen = durchgestrichen.has(zeile.id);
@@ -793,6 +809,8 @@ export function FahrtPlanung() {
                   // aktuellen Fahrt wechseln ohnehin geschlossen mit —
                   // für sie ist kein Platzhalter sinnvoll setzbar.
                   const gehoertAktuellerFahrt = zeile.art === "lotse" && zeile.eintrag.fahrt === aktuelle;
+                  const istBestaetigtZeile = bestaetigt.has(zeile.id);
+                  if (istBestaetigtZeile) neueFahrtZaehler += 1;
                   return (
                     <tr
                       key={zeile.id}
@@ -803,7 +821,9 @@ export function FahrtPlanung() {
                         setPhDialog({ id: zeile.id, name: eintrag.name });
                       }}
                     >
-                      <td className="num muted">{zeile.art === "lotse" ? zeile.fahrtNr ?? "·" : "–"}</td>
+                      <td className="num muted">
+                        {istBestaetigtZeile ? neueFahrtZaehler : zeile.art === "lotse" ? zeile.fahrtNr ?? "·" : "–"}
+                      </td>
                       <td className="cell-name">
                         {eintrag.name}
                         {istEingefuegt && (
@@ -844,7 +864,8 @@ export function FahrtPlanung() {
                       </td>
                     </tr>
                   );
-                })}
+                  });
+                })()}
                 {kandidaten.length === 0 && (
                   <tr>
                     <td colSpan={8} style={{ textAlign: "center", padding: 20 }} className="muted">
