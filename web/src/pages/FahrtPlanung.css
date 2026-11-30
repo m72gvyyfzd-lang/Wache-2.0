@@ -391,17 +391,62 @@ tr.boert-zeile--abgelehnt.fahrt-zeile--afa td {
    Bört-Vorschau — siehe .boert-reihe) mit senkrecht gestapeltem Formular,
    dafür knapper Platz statt der nebeneinander laufenden Felder einer
    breiten Kachel. */
-.boert-einfuegen__formular {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.boert-einfuegen__oeffnen {
+  display: block;
+  width: 100%;
 }
 
-.boert-einfuegen__formular input,
-.boert-einfuegen__formular select {
+/* "Lotse hinzufügen"-Fenster: 1. Ebene Name (job-form__grow2, 2/3) + Kat.
+   (Standard-Breite, 1/3), 2. Ebene Auto/Man.-Umschalter (1/3) + das je nach
+   Umschalter passende Positions-Dropdown (2/3), 3. Ebene Bemerkungen über
+   die volle Breite. */
+.boert-einfuegen-dialog__modus {
+  flex: 1;
+}
+
+.boert-einfuegen-dialog__position {
+  flex: 2;
   width: 100%;
+}
+
+/* Umschalter im Stil der Formular-Segmente (siehe Zeitrechnung.css): zwei
+   Knöpfe in einer Pille, der aktive farbig gefüllt — geteilt zwischen
+   Auto/Man. (Lotse hinzufügen) und PH setzen/entfernen (Platzhalter). */
+.boert-toggle {
+  display: inline-flex;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.boert-toggle__btn {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
   font-size: 0.85rem;
   padding: 7px 10px;
+  cursor: pointer;
+}
+
+.boert-toggle__btn--aktiv {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.boert-ph-dialog__name {
+  margin: 0 0 4px;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* PH-Spalte der Bört-Vorschau: schmal, das Warnzeichen braucht keinen
+   eigenen Text daneben. */
+.ph-spalte {
+  width: 36px;
 }
 
 /* Scrollbar statt die Kachel mit jedem weiteren Eintrag wachsen zu lassen

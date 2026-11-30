@@ -162,6 +162,87 @@ export function berechneDurchgestrichen(
 }
 
 /**
+ * "Auto"-Einfügen (Fahrt-Planung, Kachel "Aus Verhinderung"): ermittelt, wo
+ * ein neuer Lotse eingefügt werden muss, damit er als `rang`-ter ab der
+ * Grenze zählt. Gezählt wird wie beim Erst-Vorschlag (siehe boertVorschlag):
+ * solange die Fahrtanforderung noch nicht erreicht ist, zählen nur NICHT
+ * verhinderte Kandidaten; ist sie erreicht, zählt jeder weitere Kandidat
+ * mit, ungeachtet der Verhinderung (so lässt sich auch "weit hinten",
+ * jenseits des tatsächlichen Bedarfs, gezielt einsortieren).
+ *
+ * Liegt der Rang innerhalb der Fahrtanforderung (innerhalbAnforderung),
+ * muss die Bestätigung ab der Grenze anschließend komplett neu berechnet
+ * werden (siehe boertVorschlag mit den neuen Kandidaten) — bewusst kein
+ * chirurgischer Einzel-Tausch: der neue Lotse reiht sich so ein, als wäre
+ * er von Anfang an Teil des Kandidatenpools gewesen, auch auf die Gefahr
+ * hin, dass das vorher von Hand abweichend gesetzte Häkchen zurückgesetzt
+ * wird. Liegt er dahinter, ändert sich an der Bestätigung nichts.
+ *
+ * nachIndex/einfuegungenSpliceIndex sind bewusst getrennt von der eigentlichen
+ * EinzufuegenEintrag-Erzeugung (die kennt Name/Kat./Bemerkung aus dem
+ * Formular) — der Aufrufer baut daraus den fertigen Eintrag und splict ihn
+ * an der gelieferten Position in seine `einfuegungen`-Liste.
+ */
+export function autoEinfuegePosition(
+  kandidaten: KandidatZeile[],
+  einfuegungen: EinzufuegenEintrag[],
+  grenze: number,
+  rang: number,
+  fahrtAnforderung: number,
+  verhindert: ReadonlySet<string>,
+): { nachIndex: number | undefined; einfuegungenSpliceIndex: number; innerhalbAnforderung: boolean } {
+  // 1. Ziel-Position in `kandidaten` ermitteln — der Index, VOR dem
+  //    eingefügt wird (alles ab dort rückt eine Rang-Stufe weiter). Reicht
+  //    die Kandidatenliste nicht bis zum gewünschten Rang, landet das
+  //    Ergebnis hinter dem letzten Kandidaten (wie "ans Ende").
+  let zaehler = 0;
+  let ziel = kandidaten.length;
+  for (let i = grenze; i < kandidaten.length; i += 1) {
+    const zaehltImmer = zaehler >= fahrtAnforderung;
+    if (zaehltImmer || !verhindert.has(kandidaten[i].id)) {
+      zaehler += 1;
+      if (zaehler === rang) {
+        ziel = i;
+        break;
+      }
+    }
+  }
+
+  // 2. Anker: der letzte ECHTE Lotse vor der Ziel-Position — sein
+  //    Original-Index wird zum nachIndex. Bereits vorhandene
+  //    Einzufügen-Einträge am selben Anker (Geschwister) dazwischen
+  //    bestimmen die genaue Splice-Position innerhalb von `einfuegungen`:
+  //    der letzte Geschwister-Eintrag VOR der Ziel-Position ist der
+  //    unmittelbare Vorgänger, dahinter wird gesplict.
+  let ankerPos = -1;
+  for (let i = ziel - 1; i >= 0; i -= 1) {
+    if (kandidaten[i].art === "lotse") {
+      ankerPos = i;
+      break;
+    }
+  }
+  const nachIndex = ankerPos === -1 ? undefined : (kandidaten[ankerPos] as { index: number }).index;
+
+  let vorgaengerId: string | undefined;
+  for (let i = ankerPos + 1; i < ziel; i += 1) {
+    if (kandidaten[i].art === "einfuegung") vorgaengerId = kandidaten[i].id.slice(1);
+  }
+
+  let einfuegungenSpliceIndex: number;
+  if (vorgaengerId !== undefined) {
+    einfuegungenSpliceIndex = einfuegungen.findIndex((e) => e.id === vorgaengerId) + 1;
+  } else {
+    // Kein Geschwister vor der Ziel-Position — liegt eines DAHINTER (selber
+    // Anker), muss unser neuer Eintrag davor gesplict werden, sonst würde
+    // er sich hinter es sortieren.
+    const nachfolgerIdx = einfuegungen.findIndex((e) => e.nachIndex === nachIndex);
+    einfuegungenSpliceIndex = nachfolgerIdx === -1 ? einfuegungen.length : nachfolgerIdx;
+  }
+
+  return { nachIndex, einfuegungenSpliceIndex, innerhalbAnforderung: rang <= fahrtAnforderung };
+}
+
+/**
  * Zeilenfarbe der Bört-Vorschau-Tabelle: rein visuelle Vorschau, ändert
  * nichts an der echten Fahrt-Zuweisung. Bestätigte Kandidaten zeigen die
  * Farbe der NÄCHSTEN Fahrt (Vorschau, wohin sie wechseln würden);

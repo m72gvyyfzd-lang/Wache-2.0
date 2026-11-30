@@ -27,6 +27,7 @@ import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import type { AktuelleFahrt, LotsenEintrag } from "../data/types";
 import {
+  autoEinfuegePosition,
   berechneDurchgestrichen,
   boertGrenze,
   boertVorschlag,
@@ -99,6 +100,16 @@ const RECHTE_FELDER: FeldDef[] = [
 type FeldKey = "hamburg" | "loseAbgaenge" | "nok" | "imZulauf" | "liegend" | "radar" | "vergaben" | "ag" | "reserve";
 type Werte = Record<FeldKey, string>;
 
+/** Auswahl im "Lotse hinzufügen"-Fenster: Einsortierung manuell (bestehendes
+ *  "nach X"-Dropdown) oder automatisch über eine Rang-Zahl (siehe
+ *  lib/boertVorschau.ts::autoEinfuegePosition). */
+type EinfuegenModus = "auto" | "man";
+
+/** Rang-Auswahl für "Auto": 1–40 deckt jede realistische Bört-Länge ab —
+ *  eine Zahl jenseits der tatsächlichen Kandidatenzahl landet einfach ganz
+ *  am Ende (siehe autoEinfuegePosition). */
+const RANG_OPTIONEN = Array.from({ length: 40 }, (_, i) => i + 1);
+
 const LEERE_WERTE: Werte = {
   hamburg: "",
   loseAbgaenge: "",
@@ -118,6 +129,9 @@ interface Gespeichert {
   vorherige?: Partial<Werte>;
   einfuegungen?: EinzufuegenEintrag[];
   bestaetigt?: string[];
+  /** Platzhalter-Kandidat (Kandidaten-ID) — nur Vorbereitung, siehe
+   *  Punkt 2.2.2, lebt rein in dieser Planung. */
+  platzhalterId?: string | null;
   /** Aktivierungskette der Ablauf-Knöpfe: "Daten ermitteln" schaltet
    *  "Vorschau generieren" frei (datenErmittelt), das wiederum
    *  "Fahrt erstellen" (generiert). */
@@ -175,10 +189,21 @@ export function FahrtPlanung() {
     const snap = ladeFahrtRueckgaengig();
     return snap !== undefined && Date.now() - snap.zeit <= RUECKGAENGIG_FRIST_MS;
   });
+  const [einfuegenOffen, setEinfuegenOffen] = useState(false);
+  const [neuModus, setNeuModus] = useState<EinfuegenModus>("auto");
   const [neuName, setNeuName] = useState("");
   const [neuKat, setNeuKat] = useState("");
   const [neuBemerkung, setNeuBemerkung] = useState("");
   const [neuNachIndex, setNeuNachIndex] = useState("");
+  const [neuAutoRang, setNeuAutoRang] = useState("");
+
+  // --- Platzhalter (PH): rein für die Bört-Vorschau-Einsortierung, lebt
+  // NICHT am Lotsen selbst und wird bei "Fahrt erstellen" nicht übernommen.
+  // Höchstens ein Kandidat gleichzeitig, deshalb ein einzelner Wert statt
+  // einer Markierung pro Zeile.
+  const [platzhalterId, setPlatzhalterId] = useState<string | null>(gespeichert.platzhalterId ?? null);
+  const [phDialog, setPhDialog] = useState<{ id: string; name: string } | null>(null);
+  const [phAuswahl, setPhAuswahl] = useState<"setzen" | "entfernen">("setzen");
 
   // Minuten-Tick: das Fahrt-Fenster und die Info-Kacheln hängen an der Uhr.
   const [jetzt, setJetzt] = useState(() => new Date());
@@ -210,11 +235,12 @@ export function FahrtPlanung() {
       vorherige,
       einfuegungen,
       bestaetigt: [...bestaetigt],
+      platzhalterId,
       datenErmittelt,
       generiert,
     };
     localStorage.setItem(FAHRT_PLANUNG_KEY, JSON.stringify(daten));
-  }, [aktuelle, naechste, werte, vorherige, einfuegungen, bestaetigt, datenErmittelt, generiert]);
+  }, [aktuelle, naechste, werte, vorherige, einfuegungen, bestaetigt, platzhalterId, datenErmittelt, generiert]);
 
   function handleAktuelle(fahrt: AktuelleFahrt) {
     setAktuelle(fahrt);
@@ -336,6 +362,11 @@ export function FahrtPlanung() {
 
   function handleVorschauGenerieren() {
     setBestaetigt(boertVorschlag(kandidaten, grenze, fahrtAnforderung, new Set([...geschuetzt, ...verhindert])));
+    // Platzhalter-Vorbereitung: ein Kandidat, dessen Bemerkung bereits "PH"
+    // enthält, gilt automatisch als gesetzt (siehe Punkt 2.2.2) — wie beim
+    // übrigen Erst-Vorschlag ein einmaliger Schritt, kein laufender Abgleich.
+    const phKandidat = kandidaten.find((z) => z.eintrag.bemerkung.includes("PH"));
+    setPlatzhalterId(phKandidat?.id ?? null);
     setGeneriert(true);
   }
 
@@ -386,6 +417,7 @@ export function FahrtPlanung() {
       vorherige,
       einfuegungen,
       bestaetigt: [...bestaetigt],
+      platzhalterId,
       datenErmittelt,
       generiert,
     };
@@ -431,6 +463,7 @@ export function FahrtPlanung() {
     setVorherige({});
     setEinfuegungen([]);
     setBestaetigt(new Set());
+    setPlatzhalterId(null);
     setDatenErmittelt(false);
     setGeneriert(false);
     setRueckgaengigDa(true);
@@ -457,6 +490,7 @@ export function FahrtPlanung() {
       setVorherige(fp.vorherige ?? {});
       setEinfuegungen(fp.einfuegungen ?? []);
       setBestaetigt(new Set(fp.bestaetigt ?? []));
+      setPlatzhalterId(fp.platzhalterId ?? null);
       setDatenErmittelt(fp.datenErmittelt ?? false);
       setGeneriert(fp.generiert ?? false);
     }
@@ -476,34 +510,68 @@ export function FahrtPlanung() {
     setVorherige({});
     setEinfuegungen([]);
     setBestaetigt(new Set());
+    setPlatzhalterId(null);
     setDatenErmittelt(false);
     setGeneriert(false);
     setResetFrage(false);
   }
 
+  /** "Man.": wie bisher — nachIndex der gewählten Option (siehe
+   *  fensterLotsenOptionen) wird 1:1 übernommen, auch wenn die Option
+   *  selbst ein zuvor bestätigter "Einzufügen"-Eintrag war (siehe
+   *  dortiger Kommentar). Keine Rückwirkung auf die Bestätigung.
+   *
+   *  "Auto": die Position ergibt sich aus dem gewählten Rang (siehe
+   *  autoEinfuegePosition) — liegt er innerhalb der Fahrtanforderung,
+   *  wird die Bestätigung ab der Grenze mit dem neuen Kandidaten komplett
+   *  neu durchgerechnet (siehe dortiger Kommentar), sonst bleibt sie
+   *  unangetastet. */
   function handleEinfuegenHinzufuegen() {
     const name = neuName.trim();
     if (!name) return;
-    // neuNachIndex ist die ID der gewählten Option (siehe fensterLotsenOptionen)
-    // — ihr nachIndex wird 1:1 übernommen, auch wenn die Option selbst ein
-    // zuvor bestätigter "Einzufügen"-Eintrag war (siehe dortiger Kommentar).
-    const gewaehlt = fensterLotsenOptionen.find((o) => o.id === neuNachIndex);
-    const eintrag: EinzufuegenEintrag = {
-      id: crypto.randomUUID(),
-      name,
-      kategorie: neuKat,
-      bemerkung: neuBemerkung.trim(),
-      nachIndex: neuNachIndex === "" ? undefined : gewaehlt?.nachIndex,
-    };
-    setEinfuegungen((liste) => [...liste, eintrag]);
+
+    if (neuModus === "auto") {
+      const rang = Number(neuAutoRang);
+      if (!rang) return;
+      const platz = autoEinfuegePosition(kandidaten, einfuegungen, grenze, rang, fahrtAnforderung, verhindert);
+      const eintrag: EinzufuegenEintrag = {
+        id: crypto.randomUUID(),
+        name,
+        kategorie: neuKat,
+        bemerkung: neuBemerkung.trim(),
+        nachIndex: platz.nachIndex,
+      };
+      const neueEinfuegungen = [...einfuegungen];
+      neueEinfuegungen.splice(platz.einfuegungenSpliceIndex, 0, eintrag);
+      setEinfuegungen(neueEinfuegungen);
+      if (platz.innerhalbAnforderung) {
+        const neueKandidaten = mergeKandidaten(geordnet, neueEinfuegungen);
+        const neuVerhindert = verhinderteKandidaten(neueKandidaten, aktuelle, jetzt);
+        setBestaetigt(boertVorschlag(neueKandidaten, grenze, fahrtAnforderung, new Set([...geschuetzt, ...neuVerhindert])));
+      }
+    } else {
+      const gewaehlt = fensterLotsenOptionen.find((o) => o.id === neuNachIndex);
+      const eintrag: EinzufuegenEintrag = {
+        id: crypto.randomUUID(),
+        name,
+        kategorie: neuKat,
+        bemerkung: neuBemerkung.trim(),
+        nachIndex: neuNachIndex === "" ? undefined : gewaehlt?.nachIndex,
+      };
+      setEinfuegungen((liste) => [...liste, eintrag]);
+    }
+
     setNeuName("");
     setNeuBemerkung("");
+    setNeuAutoRang("");
+    setEinfuegenOffen(false);
   }
 
   function handleEinfuegenEntfernen(id: string) {
     setEinfuegungen((liste) => liste.filter((e) => e.id !== id));
     const kid = `n${id}`;
     setBestaetigt((s) => (s.has(kid) ? new Set([...s].filter((x) => x !== kid)) : s));
+    setPlatzhalterId((p) => (p === kid ? null : p));
   }
 
   function feldZeile(feld: FeldDef) {
@@ -711,6 +779,7 @@ export function FahrtPlanung() {
                   <th className="num">Abr.</th>
                   <th className="num">BB</th>
                   <th>Bemerkungen</th>
+                  <th className="num ph-spalte">PH</th>
                   <th className="num">Confirm</th>
                 </tr>
               </thead>
@@ -720,8 +789,20 @@ export function FahrtPlanung() {
                   const eintrag = zeile.eintrag;
                   const istDurchgestrichen = durchgestrichen.has(zeile.id);
                   const fahrtKlasse = vorschauFahrtKlasse(zeile, bestaetigt, istDurchgestrichen, naechste);
+                  // Platzhalter-Vorbereitung (Punkt 2.2.2): Lotsen der
+                  // aktuellen Fahrt wechseln ohnehin geschlossen mit —
+                  // für sie ist kein Platzhalter sinnvoll setzbar.
+                  const gehoertAktuellerFahrt = zeile.art === "lotse" && zeile.eintrag.fahrt === aktuelle;
                   return (
-                    <tr key={zeile.id} className={`${fahrtKlasse} ${istDurchgestrichen ? "boert-zeile--abgelehnt" : ""}`}>
+                    <tr
+                      key={zeile.id}
+                      className={`${fahrtKlasse} ${istDurchgestrichen ? "boert-zeile--abgelehnt" : ""}`}
+                      onDoubleClick={() => {
+                        if (gehoertAktuellerFahrt) return;
+                        setPhAuswahl(platzhalterId === zeile.id ? "entfernen" : "setzen");
+                        setPhDialog({ id: zeile.id, name: eintrag.name });
+                      }}
+                    >
                       <td className="num muted">{zeile.art === "lotse" ? zeile.fahrtNr ?? "·" : "–"}</td>
                       <td className="cell-name">
                         {eintrag.name}
@@ -743,6 +824,7 @@ export function FahrtPlanung() {
                       <td className="num muted">{zeile.art === "lotse" ? formatAbrufzeit(zeile.eintrag.abrufStunden) || "·" : "–"}</td>
                       <td className="num muted">{zeile.art === "lotse" ? zeile.bb ?? "·" : "–"}</td>
                       <td className="muted">{eintrag.bemerkung}</td>
+                      <td className="num ph-spalte">{platzhalterId === zeile.id ? "⚠️" : ""}</td>
                       <td className="num">
                         <input
                           type="checkbox"
@@ -765,7 +847,7 @@ export function FahrtPlanung() {
                 })}
                 {kandidaten.length === 0 && (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: "center", padding: 20 }} className="muted">
+                    <td colSpan={8} style={{ textAlign: "center", padding: 20 }} className="muted">
                       keine Lotsen
                     </td>
                   </tr>
@@ -779,38 +861,21 @@ export function FahrtPlanung() {
             Ablauf-Knöpfe sitzen oben in der Steuerleiste. */}
         <section className="fahrt-kachel boert-einfuegen">
           <h3 className="fahrt-kachel__titel">Aus Verhinderung</h3>
-          <div className="boert-einfuegen__formular">
-            <input
-              type="text"
-              placeholder="Name"
-              value={neuName}
-              onChange={(e) => setNeuName(e.target.value)}
-            />
-            <select value={neuKat} onChange={(e) => setNeuKat(e.target.value)}>
-              {LOTSEN_KATEGORIEN.map((kat) => (
-                <option key={kat} value={kat}>
-                  {kat === "" ? "Volllotse" : kat}
-                </option>
-              ))}
-            </select>
-            <select value={neuNachIndex} onChange={(e) => setNeuNachIndex(e.target.value)}>
-              <option value="">am Ende</option>
-              {fensterLotsenOptionen.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  nach {name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Bemerkung (z.B. aus Urlaub)"
-              value={neuBemerkung}
-              onChange={(e) => setNeuBemerkung(e.target.value)}
-            />
-            <button type="button" className="btn btn--accent" onClick={handleEinfuegenHinzufuegen} disabled={!neuName.trim()}>
-              Hinzufügen
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn--accent boert-einfuegen__oeffnen"
+            onClick={() => {
+              setNeuModus("auto");
+              setNeuName("");
+              setNeuKat("");
+              setNeuBemerkung("");
+              setNeuNachIndex("");
+              setNeuAutoRang("");
+              setEinfuegenOffen(true);
+            }}
+          >
+            Lotse hinzufügen
+          </button>
 
             {einfuegungen.length > 0 && (
               <ul className="boert-einfuegen__liste">
@@ -872,6 +937,140 @@ export function FahrtPlanung() {
             onJa={handleFahrtPlanungReset}
             onNein={() => setResetFrage(false)}
           />
+        </Modal>
+      )}
+
+      {einfuegenOffen && (
+        <Modal title="Lotse hinzufügen" onClose={() => setEinfuegenOffen(false)} maxWidth="420px" titelZentriert>
+          <div className="job-form boert-einfuegen-dialog">
+            <div className="job-form__row">
+              <label className="job-form__grow2">
+                Name
+                <input type="text" value={neuName} onChange={(e) => setNeuName(e.target.value)} autoFocus />
+              </label>
+              <label>
+                Kat.
+                <select value={neuKat} onChange={(e) => setNeuKat(e.target.value)}>
+                  {LOTSEN_KATEGORIEN.map((kat) => (
+                    <option key={kat} value={kat}>
+                      {kat === "" ? "Volllotse" : kat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="job-form__row">
+              <div className="boert-toggle boert-einfuegen-dialog__modus" role="group" aria-label="Einsortierung">
+                <button
+                  type="button"
+                  className={"boert-toggle__btn" + (neuModus === "auto" ? " boert-toggle__btn--aktiv" : "")}
+                  onClick={() => setNeuModus("auto")}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  className={"boert-toggle__btn" + (neuModus === "man" ? " boert-toggle__btn--aktiv" : "")}
+                  onClick={() => setNeuModus("man")}
+                >
+                  Man.
+                </button>
+              </div>
+              {neuModus === "auto" ? (
+                <select
+                  className="boert-einfuegen-dialog__position"
+                  value={neuAutoRang}
+                  onChange={(e) => setNeuAutoRang(e.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    – bitte wählen –
+                  </option>
+                  {RANG_OPTIONEN.map((n) => (
+                    <option key={n} value={n}>
+                      als {n}. der {naechste}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  className="boert-einfuegen-dialog__position"
+                  value={neuNachIndex}
+                  onChange={(e) => setNeuNachIndex(e.target.value)}
+                >
+                  <option value="">am Ende</option>
+                  {fensterLotsenOptionen.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      nach {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <label>
+              Bemerkungen
+              <input
+                type="text"
+                placeholder="z.B. aus Urlaub"
+                value={neuBemerkung}
+                onChange={(e) => setNeuBemerkung(e.target.value)}
+              />
+            </label>
+
+            <div className="job-form__actions">
+              <span className="job-form__spacer" />
+              <button
+                type="button"
+                className="btn btn--accent"
+                onClick={handleEinfuegenHinzufuegen}
+                disabled={!neuName.trim() || (neuModus === "auto" && neuAutoRang === "")}
+              >
+                Hinzufügen
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {phDialog && (
+        <Modal title="Platzhalter setzen" onClose={() => setPhDialog(null)} maxWidth="320px" titelZentriert>
+          <div className="job-form">
+            <p className="boert-ph-dialog__name">{phDialog.name}</p>
+            <div className="boert-toggle" role="group" aria-label="Platzhalter">
+              <button
+                type="button"
+                className={"boert-toggle__btn" + (phAuswahl === "setzen" ? " boert-toggle__btn--aktiv" : "")}
+                onClick={() => setPhAuswahl("setzen")}
+              >
+                PH setzen
+              </button>
+              <button
+                type="button"
+                className={"boert-toggle__btn" + (phAuswahl === "entfernen" ? " boert-toggle__btn--aktiv" : "")}
+                onClick={() => setPhAuswahl("entfernen")}
+              >
+                PH entfernen
+              </button>
+            </div>
+            <div className="job-form__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => setPhDialog(null)}>
+                Abbrechen
+              </button>
+              <span className="job-form__spacer" />
+              <button
+                type="button"
+                className="btn btn--accent"
+                onClick={() => {
+                  setPlatzhalterId(phAuswahl === "setzen" ? phDialog.id : null);
+                  setPhDialog(null);
+                }}
+              >
+                Übernehmen
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>
