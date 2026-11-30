@@ -203,7 +203,7 @@ export function FahrtPlanung() {
   // einer Markierung pro Zeile.
   const [platzhalterId, setPlatzhalterId] = useState<string | null>(gespeichert.platzhalterId ?? null);
   const [phDialog, setPhDialog] = useState<{ id: string; name: string } | null>(null);
-  const [phAuswahl, setPhAuswahl] = useState<"setzen" | "entfernen">("setzen");
+  const [phAuswahl, setPhAuswahl] = useState<"setzen" | "entfernen" | null>(null);
 
   // Minuten-Tick: das Fahrt-Fenster und die Info-Kacheln hängen an der Uhr.
   const [jetzt, setJetzt] = useState(() => new Date());
@@ -337,8 +337,8 @@ export function FahrtPlanung() {
   // normal durchstreichbar (siehe verhinderteKandidaten).
   const verhindert = useMemo(() => verhinderteKandidaten(kandidaten, aktuelle, jetzt), [kandidaten, aktuelle, jetzt]);
   const durchgestrichen = useMemo(
-    () => berechneDurchgestrichen(kandidaten, bestaetigt, geschuetzt),
-    [kandidaten, bestaetigt, geschuetzt],
+    () => berechneDurchgestrichen(kandidaten, bestaetigt, geschuetzt, verhindert),
+    [kandidaten, bestaetigt, geschuetzt, verhindert],
   );
   // Positions-Auswahl für "Einzufügen" (Punkt 4.1): echte, bestätigte Lotsen
   // ("die vorgeschlagene nächste Fahrt") UND bereits bestätigte frühere
@@ -793,13 +793,15 @@ export function FahrtPlanung() {
                 </tr>
               </thead>
               <tbody>
-                {/* Laufender Zähler für die Fahrt-#-Spalte: beginnt bei der
-                    Anzahl der bereits feststehenden (aktuelle-Fahrt-)
-                    Lotsen (= grenze) und zählt für jeden bestätigten
-                    Kandidaten eins weiter — zeigt so dessen geplante
-                    Position in der NEUEN Fahrt, nicht in seiner alten. */}
+                {/* Laufender Zähler für die Fahrt-#-Spalte: beginnt bei 0 und
+                    zählt für jeden bestätigten Kandidaten eins weiter —
+                    zeigt so dessen Position INNERHALB der neuen Fahrt
+                    (beginnend bei 1), unabhängig von der Nummerierung der
+                    aktuellen Fahrt. Die eigentliche, fortlaufende
+                    Fahrt-Nummerierung beim "Fahrt erstellen" ist davon
+                    unberührt — das betrifft nur diese Vorschau-Spalte. */}
                 {(() => {
-                  let neueFahrtZaehler = grenze;
+                  let neueFahrtZaehler = 0;
                   return kandidaten.map((zeile) => {
                   const istEingefuegt = zeile.art === "einfuegung";
                   const eintrag = zeile.eintrag;
@@ -817,7 +819,7 @@ export function FahrtPlanung() {
                       className={`${fahrtKlasse} ${istDurchgestrichen ? "boert-zeile--abgelehnt" : ""}`}
                       onDoubleClick={() => {
                         if (gehoertAktuellerFahrt) return;
-                        setPhAuswahl(platzhalterId === zeile.id ? "entfernen" : "setzen");
+                        setPhAuswahl(null);
                         setPhDialog({ id: zeile.id, name: eintrag.name });
                       }}
                     >
@@ -902,9 +904,11 @@ export function FahrtPlanung() {
               <ul className="boert-einfuegen__liste">
                 {einfuegungen.map((e) => (
                   <li key={e.id}>
-                    <span className="boert-einfuegen__eintrag-name">{e.name}</span>
-                    <span className="muted">
-                      {e.kategorie === "" ? "Volllotse" : e.kategorie} ·{" "}
+                    <div className="boert-einfuegen__eintrag-zeile1">
+                      <span className="boert-einfuegen__eintrag-name">{e.name}</span>
+                      <span className="boert-einfuegen__eintrag-kat">{e.kategorie === "" ? "Volllotse" : e.kategorie}</span>
+                    </div>
+                    <span className="muted boert-einfuegen__eintrag-position">
                       {e.nachIndex === undefined ? "am Ende" : `nach ${lotsen[e.nachIndex]?.name ?? "?"}`}
                       {e.bemerkung ? ` · ${e.bemerkung}` : ""}
                     </span>
@@ -1063,6 +1067,7 @@ export function FahrtPlanung() {
               <button
                 type="button"
                 className={"boert-toggle__btn" + (phAuswahl === "setzen" ? " boert-toggle__btn--aktiv" : "")}
+                disabled={platzhalterId === phDialog.id}
                 onClick={() => setPhAuswahl("setzen")}
               >
                 PH setzen
@@ -1070,6 +1075,7 @@ export function FahrtPlanung() {
               <button
                 type="button"
                 className={"boert-toggle__btn" + (phAuswahl === "entfernen" ? " boert-toggle__btn--aktiv" : "")}
+                disabled={platzhalterId !== phDialog.id}
                 onClick={() => setPhAuswahl("entfernen")}
               >
                 PH entfernen
@@ -1083,6 +1089,7 @@ export function FahrtPlanung() {
               <button
                 type="button"
                 className="btn btn--accent"
+                disabled={phAuswahl === null}
                 onClick={() => {
                   setPlatzhalterId(phAuswahl === "setzen" ? phDialog.id : null);
                   setPhDialog(null);

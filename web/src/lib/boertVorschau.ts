@@ -24,8 +24,9 @@
  * Durchgestrichen wird rein aus der aktuellen Bestätigung abgeleitet
  * (berechneDurchgestrichen) — jeder unbestätigte Kandidat, der POSITIONELL
  * zwischen dem ersten und dem letzten bestätigten Kandidaten liegt (nicht
- * an einer festen Anzahl/Fensterlänge festgemacht). Ändert sich die
- * Bestätigung, verschiebt sich diese Spanne automatisch mit — ohne eigenen
+ * an einer festen Anzahl/Fensterlänge festgemacht), PLUS jeder verhinderte
+ * Kandidat unabhängig von seiner Position. Ändert sich die Bestätigung,
+ * verschiebt sich diese Spanne automatisch mit — ohne eigenen
  * gespeicherten Zustand dafür.
  */
 import type { AktuelleFahrt, Fahrt, LotsenEintrag } from "../data/types";
@@ -140,11 +141,18 @@ export function boertVorschlag(
  * Geschützte Zeilen bleiben immer außen vor (siehe
  * geschuetzteKandidaten) — sonst führte gerade die gesperrte Zeile in die
  * Löschung, vor der die Sperre schützen soll.
+ *
+ * Verhinderte Kandidaten (siehe verhinderteKandidaten) werden zusätzlich
+ * UNABHÄNGIG von dieser Spanne durchgestrichen: ihr Häkchen ist dauerhaft
+ * gesperrt, sie können also nie bestätigt werden und fallen immer aus der
+ * neuen Fahrt heraus — egal ob sie positionell vor, in oder hinter der
+ * Bestätigt-Spanne liegen.
  */
 export function berechneDurchgestrichen(
   kandidaten: KandidatZeile[],
   bestaetigt: ReadonlySet<string>,
   geschuetzt: ReadonlySet<string> = new Set(),
+  verhindert: ReadonlySet<string> = new Set(),
 ): Set<string> {
   let erste = -1;
   let letzte = -1;
@@ -157,6 +165,9 @@ export function berechneDurchgestrichen(
   for (let i = erste + 1; i < letzte; i += 1) {
     const id = kandidaten[i].id;
     if (!bestaetigt.has(id) && !geschuetzt.has(id)) ergebnis.add(id);
+  }
+  for (const zeile of kandidaten) {
+    if (verhindert.has(zeile.id) && !geschuetzt.has(zeile.id)) ergebnis.add(zeile.id);
   }
   return ergebnis;
 }

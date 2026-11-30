@@ -437,6 +437,11 @@ tr.boert-zeile--abgelehnt.fahrt-zeile--afa td {
   font-weight: 600;
 }
 
+.boert-toggle__btn:disabled {
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
 .boert-ph-dialog__name {
   margin: 0 0 4px;
   text-align: center;
@@ -459,16 +464,17 @@ tr.boert-zeile--abgelehnt.fahrt-zeile--afa td {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 240px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
-/* Schmale Karte: Name, Info und Entfernen-Knopf untereinander statt in
-   einer Zeile (die läuft bei 1/4 Breite schnell über). */
+/* Schmale Karte: Name/Kategorie-Zeile, Einfüge-Position und
+   Entfernen-Knopf untereinander statt in einer Zeile (die läuft bei 1/4
+   Breite schnell über). */
 .boert-einfuegen__liste li {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 4px;
   font-size: 0.82rem;
   padding: 8px 10px;
@@ -476,8 +482,25 @@ tr.boert-zeile--abgelehnt.fahrt-zeile--afa td {
   border-radius: 8px;
 }
 
+.boert-einfuegen__eintrag-zeile1 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
 .boert-einfuegen__eintrag-name {
+  flex: 2;
   font-weight: 600;
+}
+
+.boert-einfuegen__eintrag-kat {
+  flex: 1;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.boert-einfuegen__eintrag-position {
+  display: block;
 }
 
 .boert-einfuegen__liste .btn {
