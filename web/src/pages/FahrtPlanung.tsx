@@ -46,7 +46,7 @@ import {
   zaehleSeestation,
 } from "../lib/fahrtplanung";
 import { formatUhrzeit } from "../lib/format";
-import { formatAbrufzeit, sortiereUndNummeriere } from "../lib/lotsenOrdnung";
+import { ABRUF_OPTIONEN, formatAbrufOption, formatAbrufzeit, sortiereUndNummeriere } from "../lib/lotsenOrdnung";
 import { useData } from "../state/DataContext";
 import {
   FAHRT_PLANUNG_KEY,
@@ -198,6 +198,7 @@ export function FahrtPlanung() {
   const [neuModus, setNeuModus] = useState<EinfuegenModus>("auto");
   const [neuName, setNeuName] = useState("");
   const [neuKat, setNeuKat] = useState("");
+  const [neuAbruf, setNeuAbruf] = useState("");
   const [neuBemerkung, setNeuBemerkung] = useState("");
   const [neuNachIndex, setNeuNachIndex] = useState("");
   const [neuAutoRang, setNeuAutoRang] = useState("");
@@ -361,6 +362,21 @@ export function FahrtPlanung() {
   const einfuegungen = autoPositioniert.einfuegungen;
   const kandidaten = useMemo(() => mergeKandidaten(geordnet, einfuegungen), [geordnet, einfuegungen]);
 
+  // Anzeige-Name des tatsächlich VORANGEHENDEN Kandidaten je Einzufügen-
+  // Eintrag (für die Kachel "Aus Verhinderung", "Man."-Anzeige "nach X"):
+  // nachIndex zeigt immer auf einen ECHTEN Lotsen, auch wenn als Anker ein
+  // Auto-Eintrag gewählt wurde (dessen eigener Anker) — hier wird stattdessen
+  // der tatsächlich davorstehende Kandidat in der aktuellen Reihenfolge
+  // aufgelöst, damit "nach NEU" auch wirklich "nach NEU" anzeigt.
+  const einfuegungVorgaengerName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 1; i < kandidaten.length; i += 1) {
+      const z = kandidaten[i];
+      if (z.art === "einfuegung") map.set(z.eintrag.id, kandidaten[i - 1].eintrag.name);
+    }
+    return map;
+  }, [kandidaten]);
+
   // IDs aller "Auto"-Einträge (unabhängig davon, ob sie gerade innerhalb der
   // Fahrtanforderung liegen): ihr Häkchen ist rein automatisch abgeleitet
   // und für den User gesperrt — wäre es frei togglebar UND gleichzeitig von
@@ -385,14 +401,16 @@ export function FahrtPlanung() {
   );
   // Positions-Auswahl für "Einzufügen" (Punkt 4.1): echte, bestätigte Lotsen
   // ("die vorgeschlagene nächste Fahrt") UND bereits bestätigte frühere
-  // "Man."-Einzufügen-Einträge selbst — sonst ließe sich ein weiterer Lotse
-  // "aus Verhinderung" nicht hinter einen schon hinzugefügten setzen.
-  // Auto-Einträge werden bewusst NICHT als Anker angeboten: ihre Position
-  // wandert laufend mit (siehe oben), ein darauf verankerter "Man."-Eintrag
-  // würde dem nicht automatisch folgen. Technisch bekommt der neue Eintrag
-  // denselben nachIndex wie der gewählte Eintrag: mehrere Einzufügen-
-  // Einträge mit gleichem nachIndex reihen sich in mergeKandidaten()
-  // ohnehin in Einfüge-Reihenfolge hintereinander ein. Durchgestrichene
+  // Einzufügen-Einträge selbst (sowohl "Man." als auch "Auto") — sonst
+  // ließe sich ein weiterer Lotse "aus Verhinderung" nicht hinter einen
+  // schon hinzugefügten setzen. Technisch bekommt der neue Eintrag denselben
+  // nachIndex wie der gewählte Eintrag (eine Momentaufnahme der aktuell
+  // gültigen Position): mehrere Einzufügen-Einträge mit gleichem nachIndex
+  // reihen sich in mergeKandidaten() ohnehin in Einfüge-Reihenfolge
+  // hintereinander ein. Wandert ein als Anker gewählter Auto-Eintrag später
+  // durch eine weitere Häkchen-Änderung an eine andere Position, bleibt der
+  // neue "Man."-Eintrag bewusst an seinem fest gewählten Anker stehen —
+  // "Man." bedeutet gerade: einmal gewählt, dauerhaft fix. Durchgestrichene
   // sind per Definition nicht bestätigt und damit schon ausgenommen.
   const fensterLotsenOptionen = useMemo(() => {
     const optionen: { id: string; name: string; nachIndex: number | undefined }[] = [];
@@ -405,13 +423,12 @@ export function FahrtPlanung() {
       optionen.push({ id: letzterBestehender.id, name: letzterBestehender.eintrag.name, nachIndex: letzterBestehender.index });
     }
     for (const z of kandidaten) {
-      if (z.art === "einfuegung" && autoEingefuegtIds.has(z.id)) continue;
       if (!bestaetigtEffektiv.has(z.id)) continue;
       if (z.art === "lotse") optionen.push({ id: z.id, name: z.eintrag.name, nachIndex: z.index });
       else optionen.push({ id: z.id, name: z.eintrag.name, nachIndex: z.eintrag.nachIndex });
     }
     return optionen;
-  }, [kandidaten, bestaetigtEffektiv, grenze, autoEingefuegtIds]);
+  }, [kandidaten, bestaetigtEffektiv, grenze]);
 
   function handleVorschauGenerieren() {
     setBestaetigt(boertVorschlag(kandidaten, grenze, fahrtAnforderung, new Set([...geschuetzt, ...verhindert, ...autoEingefuegtIds])));
@@ -496,6 +513,7 @@ export function FahrtPlanung() {
         name: e.name,
         kategorie: e.kategorie,
         fahrt: naechste,
+        abrufStunden: e.abrufStunden,
         elbehafen: false,
         toern2Plus2: 0,
         toernWb: 0,
@@ -600,6 +618,7 @@ export function FahrtPlanung() {
         id: crypto.randomUUID(),
         name,
         kategorie: neuKat,
+        abrufStunden: neuAbruf === "" ? undefined : Number(neuAbruf),
         bemerkung: neuBemerkung.trim(),
         autoRang: rang,
       };
@@ -627,6 +646,7 @@ export function FahrtPlanung() {
         id: crypto.randomUUID(),
         name,
         kategorie: neuKat,
+        abrufStunden: neuAbruf === "" ? undefined : Number(neuAbruf),
         bemerkung: neuBemerkung.trim(),
         nachIndex: neuNachIndex === "" ? undefined : gewaehlt?.nachIndex,
       };
@@ -906,7 +926,7 @@ export function FahrtPlanung() {
                         )}
                       </td>
                       <td className="num">{eintrag.kategorie === "" ? "–" : eintrag.kategorie}</td>
-                      <td className="num muted">{zeile.art === "lotse" ? formatAbrufzeit(zeile.eintrag.abrufStunden) || "·" : "–"}</td>
+                      <td className="num muted">{formatAbrufzeit(zeile.eintrag.abrufStunden) || "·"}</td>
                       <td className="num muted">{zeile.art === "lotse" ? zeile.bb ?? "·" : "–"}</td>
                       <td className="muted">{eintrag.bemerkung}</td>
                       <td className="num ph-spalte">{platzhalterId === zeile.id ? "⚠️" : ""}</td>
@@ -956,6 +976,7 @@ export function FahrtPlanung() {
               setNeuModus("auto");
               setNeuName("");
               setNeuKat("");
+              setNeuAbruf("");
               setNeuBemerkung("");
               setNeuNachIndex("");
               setNeuAutoRang("");
@@ -974,7 +995,11 @@ export function FahrtPlanung() {
                       <span className="boert-einfuegen__eintrag-kat">{e.kategorie === "" ? "Volllotse" : e.kategorie}</span>
                     </div>
                     <span className="muted boert-einfuegen__eintrag-position">
-                      {e.nachIndex === undefined ? "am Ende" : `nach ${lotsen[e.nachIndex]?.name ?? "?"}`}
+                      {e.autoRang !== undefined
+                        ? `als ${e.autoRang}. der ${naechste}`
+                        : e.nachIndex === undefined
+                          ? "am Ende"
+                          : `nach ${einfuegungVorgaengerName.get(e.id) ?? lotsen[e.nachIndex]?.name ?? "?"}`}
                       {e.bemerkung ? ` · ${e.bemerkung}` : ""}
                     </span>
                     <button type="button" className="btn btn--small btn--danger" onClick={() => handleEinfuegenEntfernen(e.id)}>
@@ -1044,6 +1069,16 @@ export function FahrtPlanung() {
                   {LOTSEN_KATEGORIEN.map((kat) => (
                     <option key={kat} value={kat}>
                       {kat === "" ? "Volllotse" : kat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Abr.
+                <select value={neuAbruf} onChange={(e) => setNeuAbruf(e.target.value)}>
+                  {ABRUF_OPTIONEN.map((wert) => (
+                    <option key={wert ?? "leer"} value={wert ?? ""}>
+                      {formatAbrufOption(wert)}
                     </option>
                   ))}
                 </select>

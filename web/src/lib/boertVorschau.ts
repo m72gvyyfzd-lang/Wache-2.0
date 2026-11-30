@@ -40,6 +40,10 @@ export interface EinzufuegenEintrag {
   id: string;
   name: string;
   kategorie: string;
+  /** Abrufstunden (Zeit bis zum Abruf) — wie am echten Lotsen, siehe
+   *  LotsenEintrag.abrufStunden / lib/lotsenOrdnung.ts::ABRUF_OPTIONEN.
+   *  undefined = kein Abruf gewählt. */
+  abrufStunden?: number;
   bemerkung: string;
   /** Original-Index (aus `lotsen`) des Lotsen, HINTER dem der Eintrag in
    *  der Vorschau erscheinen soll; undefined = ans Ende der Liste. Bei
@@ -196,6 +200,24 @@ export function berechneDurchgestrichen(
 }
 
 /**
+ * Anzahl der Kandidaten direkt ab der Grenze, die über "Neuer Lotse" mit
+ * Position "Aus §30" eingefügt wurden (siehe lib/lotsenOrdnung.ts ::
+ * positionAusParagraph30: fahrt "" + Bemerkung exakt "Aus §30"). Diese
+ * Funktion reiht neue §30-Lotsen IMMER ans Ende einer bereits bestehenden
+ * §30-Kette direkt im Anschluss an die aktuelle Fahrt — sie bilden also
+ * stets einen zusammenhängenden Block unmittelbar ab der Grenze.
+ */
+export function paragraph30Block(kandidaten: KandidatZeile[], grenze: number): number {
+  let i = grenze;
+  while (i < kandidaten.length) {
+    const zeile = kandidaten[i];
+    if (zeile.art !== "lotse" || zeile.eintrag.fahrt !== "" || zeile.eintrag.bemerkung !== "Aus §30") break;
+    i += 1;
+  }
+  return i - grenze;
+}
+
+/**
  * "Auto"-Einfügen (Fahrt-Planung, Kachel "Aus Verhinderung"): ermittelt, wo
  * ein neuer Lotse eingefügt werden muss, damit er als `rang`-ter ab der
  * Grenze zählt. Gezählt wird wie beim Erst-Vorschlag (siehe boertVorschlag):
@@ -203,6 +225,11 @@ export function berechneDurchgestrichen(
  * verhinderte Kandidaten; ist sie erreicht, zählt jeder weitere Kandidat
  * mit, ungeachtet der Verhinderung (so lässt sich auch "weit hinten",
  * jenseits des tatsächlichen Bedarfs, gezielt einsortieren).
+ *
+ * Ein "Aus §30"-Block direkt ab der Grenze (siehe paragraph30Block) gilt
+ * dabei immer schon als besetzt: die Zählung beginnt erst DAHINTER, ein neu
+ * eingefügter Lotse darf einen §30-Lotsen also nie überholen — "als 1."
+ * meint dann "als 1. nach dem §30-Block".
  *
  * Liegt der Rang innerhalb der Fahrtanforderung (innerhalbAnforderung),
  * muss die Bestätigung ab der Grenze anschließend komplett neu berechnet
@@ -228,10 +255,12 @@ export function autoEinfuegePosition(
   // 1. Ziel-Position in `kandidaten` ermitteln — der Index, VOR dem
   //    eingefügt wird (alles ab dort rückt eine Rang-Stufe weiter). Reicht
   //    die Kandidatenliste nicht bis zum gewünschten Rang, landet das
-  //    Ergebnis hinter dem letzten Kandidaten (wie "ans Ende").
+  //    Ergebnis hinter dem letzten Kandidaten (wie "ans Ende"). Die Zählung
+  //    startet erst nach einem etwaigen §30-Block (siehe oben).
+  const zaehlStart = grenze + paragraph30Block(kandidaten, grenze);
   let zaehler = 0;
   let ziel = kandidaten.length;
-  for (let i = grenze; i < kandidaten.length; i += 1) {
+  for (let i = zaehlStart; i < kandidaten.length; i += 1) {
     const zaehltImmer = zaehler >= fahrtAnforderung;
     if (zaehltImmer || !verhindert.has(kandidaten[i].id)) {
       zaehler += 1;
