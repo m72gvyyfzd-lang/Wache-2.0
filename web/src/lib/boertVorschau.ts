@@ -228,8 +228,12 @@ export function paragraph30Block(kandidaten: KandidatZeile[], grenze: number): n
  *
  * Ein "Aus §30"-Block direkt ab der Grenze (siehe paragraph30Block) gilt
  * dabei immer schon als besetzt: die Zählung beginnt erst DAHINTER, ein neu
- * eingefügter Lotse darf einen §30-Lotsen also nie überholen — "als 1."
- * meint dann "als 1. nach dem §30-Block".
+ * eingefügter Lotse darf einen §30-Lotsen also nie überholen. `rang` meint
+ * dabei weiterhin die ABSOLUTE Position in der ganzen Fahrt (der §30-Block
+ * zählt mit) — er wird deshalb um die Blockgröße reduziert (mindestens 1),
+ * bevor ab der verschobenen Zählgrenze gezählt wird: "als 1." und "als 2."
+ * landen bei einem einzelnen §30-Lotsen beide direkt dahinter (nie davor),
+ * "als 4." entspricht dann dem 3. Kandidaten nach dem Block.
  *
  * Liegt der Rang innerhalb der Fahrtanforderung (innerhalbAnforderung),
  * muss die Bestätigung ab der Grenze anschließend komplett neu berechnet
@@ -256,15 +260,21 @@ export function autoEinfuegePosition(
   //    eingefügt wird (alles ab dort rückt eine Rang-Stufe weiter). Reicht
   //    die Kandidatenliste nicht bis zum gewünschten Rang, landet das
   //    Ergebnis hinter dem letzten Kandidaten (wie "ans Ende"). Die Zählung
-  //    startet erst nach einem etwaigen §30-Block (siehe oben).
-  const zaehlStart = grenze + paragraph30Block(kandidaten, grenze);
+  //    startet erst nach einem etwaigen §30-Block (siehe oben) — und der
+  //    gesuchte Rang wird um dessen Größe reduziert, da er sich weiterhin
+  //    auf die GESAMTE Fahrt bezieht, deren erste Positionen der Block
+  //    bereits (fest) belegt.
+  const paragraph30 = paragraph30Block(kandidaten, grenze);
+  const zaehlStart = grenze + paragraph30;
+  const rangNachBlock = Math.max(1, rang - paragraph30);
+  const fahrtAnforderungNachBlock = Math.max(0, fahrtAnforderung - paragraph30);
   let zaehler = 0;
   let ziel = kandidaten.length;
   for (let i = zaehlStart; i < kandidaten.length; i += 1) {
-    const zaehltImmer = zaehler >= fahrtAnforderung;
+    const zaehltImmer = zaehler >= fahrtAnforderungNachBlock;
     if (zaehltImmer || !verhindert.has(kandidaten[i].id)) {
       zaehler += 1;
-      if (zaehler === rang) {
+      if (zaehler === rangNachBlock) {
         ziel = i;
         break;
       }
