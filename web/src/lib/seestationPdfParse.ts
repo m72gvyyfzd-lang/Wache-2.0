@@ -77,9 +77,9 @@ const DATUM_ZEIT_RE = /^(\d{1,2}\.\d{1,2}\.)\s+(\d{1,2}:\d{2})$/;
 const VNR_RE = /^\d{2,}\s*[A-D]?$/i;
 /** Neben H (Hamburg), K (Kanal/NOK) und EH (Elbehafen) schreibt die Tafel
  *  auch ausgeschriebene Kurzziele in die Bestimmungs-Spalte ("BÜTZ" =
- *  Bützfleth, "STADE") — ohne Erkennung würden sie dem Schiffsnamen
- *  zugeschlagen ("CORELLI BÜTZ"). */
-const BEST_RE = /^(H|K|EH|BÜTZ|STADE)$/i;
+ *  Bützfleth, "STADE", "CUX" = Cuxhaven) — ohne Erkennung würden sie dem
+ *  Schiffsnamen zugeschlagen ("CORELLI BÜTZ"). */
+const BEST_RE = /^(H|K|EH|BÜTZ|STADE|CUX)$/i;
 /** Kategorie: einstellige Zahl oder AGF-Form ("AGF 3/7", "Agf3+"). Die
  *  blanke einstellige Zahl ist zweideutig mit einer einstelligen V-Nr.
  *  (siehe VNR_RE) — in der Tendertafel steht die Spaltenfolge aber immer
