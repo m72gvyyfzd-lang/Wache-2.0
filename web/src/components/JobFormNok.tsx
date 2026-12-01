@@ -13,6 +13,7 @@ import {
   SchiffKatSelect,
   SpeedSelect,
 } from "./formShared";
+import { Switch } from "./SeestationModals";
 import "./JobForm.css";
 
 const settings = getAbteilzeitSettings("Wechsel Tide");
@@ -40,6 +41,7 @@ export function JobFormNok({ initial, onSubmit, onDelete, onCancel }: JobFormNok
   const [manDatum, setManDatum] = useState(toLocalDateInput(initial?.abtZeitManuell));
   const [manZeit, setManZeit] = useState(toLocalTimeInput(initial?.abtZeitManuell));
   const [bunkern, setBunkern] = useState(initial?.geplBunkern ?? false);
+  const [ankert, setAnkert] = useState(initial?.ankert ?? false);
   // Ebene 3 (Datumsfelder): beim Öffnen immer zu — das Datum tritt erst bei
   // Bedarf per Kalender-Knopf hinzu.
   const [zeigeDatum, setZeigeDatum] = useState(false);
@@ -71,6 +73,7 @@ export function JobFormNok({ initial, onSubmit, onDelete, onCancel }: JobFormNok
       abtZeitManuell: ausDatumUndZeit(manDatum, manZeit),
       geschwindigkeitsklasse: geschwindigkeit === "normal" ? undefined : geschwindigkeit,
       geplBunkern: bunkern || undefined,
+      ankert: ankert || undefined,
     };
   }
 
@@ -156,9 +159,10 @@ export function JobFormNok({ initial, onSubmit, onDelete, onCancel }: JobFormNok
           <input value={bemerkung} onChange={(e) => setBemerkung(e.target.value)} />
         </label>
         <AbtZeitAnzeige wert={abteilzeit} manuellAktiv={manZeit !== ""} />
+        <Switch label="ankert" checked={ankert} onChange={setAnkert} className="job-form__ankert-schalter" />
       </div>
       <div className="job-form__row">
-        <label>
+        <label className="job-form__half">
           Datum
           <input type="date" value={manDatum} onChange={(e) => setManDatum(e.target.value)} />
         </label>
@@ -170,6 +174,7 @@ export function JobFormNok({ initial, onSubmit, onDelete, onCancel }: JobFormNok
             onChange={(e) => handleZeitMitPrefill(e.target.value, manDatum, setManZeit, setManDatum)}
           />
         </label>
+        <span className="job-form__ankert-schalter job-form__verborgen" aria-hidden="true" />
       </div>
 
       <FormActions onDelete={onDelete} onCancel={onCancel} />

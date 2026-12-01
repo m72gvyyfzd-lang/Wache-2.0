@@ -76,6 +76,7 @@ export function JobFormAndere({ initial, verknuepfbareJobs, onSubmit, onDelete, 
   const [bhfBesetzZeit, setBhfBesetzZeit] = useState(toLocalInput(initial?.bhfBesetzZeit));
   const [abtZeitDatum, setAbtZeitDatum] = useState(toLocalDateInput(initial?.abtZeitManuell));
   const [abtZeitZeit, setAbtZeitZeit] = useState(toLocalTimeInput(initial?.abtZeitManuell));
+  const [ankert, setAnkert] = useState(initial?.ankert ?? false);
 
   // Setzt Datum+Zeit der Abt. Zeit gemeinsam — für die Kaskaden (AG-
   // Verknüpfung, EHF/BHF), die einen fertigen Zeitpunkt berechnen.
@@ -173,6 +174,9 @@ export function JobFormAndere({ initial, verknuepfbareJobs, onSubmit, onDelete, 
       abtZeitManuell: ausDatumUndZeit(abtZeitDatum, abtZeitZeit),
       geschwindigkeitsklasse:
         mitSpeedAuswahl(typ) && geschwindigkeit !== "normal" ? geschwindigkeit : undefined,
+      // EHF nutzt weiterhin ausschließlich "ehfWache" — kein doppelter
+      // Schalter mit identischer Wirkung.
+      ankert: typ !== "EHF" && ankert ? true : undefined,
     });
   }
 
@@ -302,6 +306,11 @@ export function JobFormAndere({ initial, verknuepfbareJobs, onSubmit, onDelete, 
             required
           />
         </label>
+        {/* Bei Type "EHF" übernimmt bereits "EHF-Wache" (oben) dieselbe
+            Wirkung — kein zweiter, redundanter Schalter. */}
+        {typ !== "EHF" && (
+          <Switch label="ankert" checked={ankert} onChange={setAnkert} className="job-form__ankert-schalter" />
+        )}
       </div>
 
       <FormActions onDelete={onDelete} onCancel={onCancel} />

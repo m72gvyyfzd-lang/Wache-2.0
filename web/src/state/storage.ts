@@ -223,6 +223,8 @@ export function ladeAbteilungen(): Abteilung[] {
       abteilung.abteilZeit = typeof wert === "string" ? new Date(wert) : new Date(0);
       const eta = eintrag.etaStnManuell;
       abteilung.etaStnManuell = typeof eta === "string" ? new Date(eta) : undefined;
+      const fuenfterMann = eintrag.fuenfterMannZeit;
+      abteilung.fuenfterMannZeit = typeof fuenfterMann === "string" ? new Date(fuenfterMann) : undefined;
       return abteilung as unknown as Abteilung;
     });
   } catch {

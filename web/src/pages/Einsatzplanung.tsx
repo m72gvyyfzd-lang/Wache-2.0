@@ -226,10 +226,11 @@ export function Einsatzplanung() {
           abteilZeit: new Date(),
           seeHerkunft: seeReise?.herkunft,
           geschwindigkeitsklasse: seeReise?.klasse,
-          // EHF-Wache: der Lotse ankert auf dem Schiff statt zur Seestation
-          // zu fahren — direkt beim Abteilen als "Ankert" der Abteilung
+          // EHF-Wache ODER der generische "ankert"-Schalter (Hamburg/NOK/
+          // Andere): der Lotse ankert auf dem Schiff statt zur Seestation zu
+          // fahren — direkt beim Abteilen als "Ankert" der Abteilung
           // gesetzt (siehe Versetzliste, dort auch wieder deaktivierbar).
-          ankert: abteilenJob.ehfWache || undefined,
+          ankert: abteilenJob.ehfWache || abteilenJob.ankert || undefined,
         },
         lotse.index,
       );

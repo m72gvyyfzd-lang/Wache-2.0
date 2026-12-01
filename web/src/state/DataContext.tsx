@@ -87,6 +87,12 @@ interface DataContextValue {
   /** Macht eine Abteilung rückgängig: entfernt den Datensatz und blendet
    *  den Lotsen wieder ein. */
   macheAbteilungRueckgaengig: (id: number) => void;
+  /** Entfernt nur den Abteilungs-Datensatz, OHNE den Lotsen wieder
+   *  einzublenden oder einen Törn-Zähler zurückzudrehen — anders als
+   *  macheAbteilungRueckgaengig keine "Rückgängig"-Aktion, sondern der
+   *  Abschluss auf einem anderen Weg (z.B. 1+1/2+2-Lotse wird "letzter
+   *  Mann" auf der Seestation, siehe pages/Versetzlisten.tsx). */
+  entferneAbteilung: (id: number) => void;
   /** Ändert einzelne Felder einer Abteilung (z.B. aufSeestation, ETA Stn) */
   updateAbteilung: (id: number, aenderung: Partial<Abteilung>) => void;
   /** Persistente Liste bereits per teileAb vergebener V-Nrn — bleibt auch
@@ -339,6 +345,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [abteilungen],
   );
 
+  const entferneAbteilung = useCallback((id: number) => {
+    setAbteilungen((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
   const updateAbteilung = useCallback((id: number, aenderung: Partial<Abteilung>) => {
     setAbteilungen((prev) => prev.map((a) => (a.id === id ? { ...a, ...aenderung, id } : a)));
   }, []);
@@ -513,6 +523,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         abteilungen,
         teileAb,
         macheAbteilungRueckgaengig,
+        entferneAbteilung,
         updateAbteilung,
         verbrauchteVNrn,
         seeSchiffe,

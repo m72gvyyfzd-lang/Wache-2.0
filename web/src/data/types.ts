@@ -73,6 +73,13 @@ export interface JobEintrag {
   /** Hamburg/NOK: manueller Override der berechneten Abteilzeit.
    *  Andere Jobs: die direkt eingegebene Abteilzeit. */
   abtZeitManuell?: Date;
+
+  /** Generischer "ankert"-Schalter für Hamburg/NOK/Andere (außer Type EHF,
+   *  der dafür weiterhin "ehfWache" nutzt) — wirkt identisch: der abgeteilte
+   *  Lotse ankert (bleibt auf dem Schiff) statt zur Seestation zu fahren,
+   *  setzt beim Abteilen automatisch "Ankert" der entstehenden Abteilung
+   *  (siehe pages/Einsatzplanung.tsx). */
+  ankert?: boolean;
 }
 
 /** Vom Dispatcher eingegebenes HW-Paar Brunsbüttel (Settings). Solange
@@ -226,6 +233,12 @@ export interface Abteilung {
    *  zugewiesen wurde (siehe SeeAbteilung) — er verschwindet dann aus
    *  "Auf Seestation", der Datensatz bleibt erhalten. */
   seeAbgeteilt?: boolean;
+  /** "5. Mann zu Buch bringen": gesetzt über das 5.Mann-Popup der
+   *  Vergabe-Liste (nur Type SoRa/NeRa) — Zeitpunkt "Abt.Zeit + 4 Std.", ab
+   *  dem der Lotse wieder als 5. Mann auf die Einsatzstation-Liste
+   *  zurückgeholt werden muss (siehe lib/meldungen.ts). undefined = keine
+   *  5.Mann-Zeit eingetragen. */
+  fuenfterMannZeit?: Date;
   /** true für die beim Wachbeginn-Import als "im Fahrwasser" erkannten
    *  Lotsen (Tendertafel, nicht fett): sie werden direkt als Abteilung
    *  angelegt (Schiff "WACHBEGINN", jobId 0 als Platzhalter — es gibt

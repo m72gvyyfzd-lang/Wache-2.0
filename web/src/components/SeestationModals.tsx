@@ -13,13 +13,15 @@ export function Switch({
   label,
   checked,
   onChange,
+  className,
 }: {
   label?: string;
   checked: boolean;
   onChange: (wert: boolean) => void;
+  className?: string;
 }) {
   return (
-    <label className="seestation-switch">
+    <label className={"seestation-switch" + (className ? ` ${className}` : "")}>
       {label && <span className="seestation-switch__label">{label}</span>}
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span className="seestation-switch__slider" aria-hidden="true" />

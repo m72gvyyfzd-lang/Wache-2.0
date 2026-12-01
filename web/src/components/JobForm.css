@@ -102,6 +102,15 @@
   text-align: right;
 }
 
+/* "ankert"-Schalter (HH/NOK: neben Abt. Zeit; Andere: neben Abt. Zeit) und
+   sein unsichtbarer Platzhalter in der Zeile darunter (HH/NOK: neben
+   "man. Abt.Zeit") — fixe Breite, damit "Abt. Zeit" und "man. Abt.Zeit"
+   exakt gleich breit bleiben und untereinander stehen. */
+.job-form__row > .job-form__ankert-schalter {
+  flex: 0 0 118px;
+  align-self: center;
+}
+
 /* EHF-Zeile: "Lotsen" bekommt eine schmale feste Breite (wie "Speed" in
    Ebene 1 ein kompaktes Zusatzfeld neben breiteren Elementen ist) — best.
    Abgang und die beiden Schalter bleiben flex:1 und teilen sich den Rest,
