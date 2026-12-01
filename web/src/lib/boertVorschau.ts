@@ -243,6 +243,21 @@ export function paragraph30Block(kandidaten: KandidatZeile[], grenze: number): n
  * hin, dass das vorher von Hand abweichend gesetzte Häkchen zurückgesetzt
  * wird. Liegt er dahinter, ändert sich an der Bestätigung nichts.
  *
+ * Platzhalter (PH, siehe FahrtPlanung.tsx): ist ein PH gesetzt UND liegt er
+ * selbst (nach derselben Zählung) innerhalb der Fahrtanforderung — sonst ist
+ * er wirkungslos, siehe phAktiv unten —, dann überholt kein "Aus
+ * Verhinderung"-Lotse mehr den PH: liegt sein gewählter Rang auf oder vor
+ * der Position des PH, wird er stattdessen direkt HINTER den PH (bzw.
+ * hinter bereits dort gestapelte frühere Umleitungen) einsortiert; liegt der
+ * Rang dahinter, zählt die normale Zählung unverändert weiter, der PH spielt
+ * dann keine Rolle. Da sowohl die PH-Position als auch "liegt er innerhalb
+ * der Fahrtanforderung" bei jedem Aufruf neu ermittelt werden, ist das von
+ * selbst dynamisch: rutscht der PH durch spätere Änderungen in die
+ * Fahrtanforderung rein oder raus, greift bzw. verschwindet die Umleitung
+ * automatisch. Das betrifft NUR die Einsortierungsposition — welche
+ * Kandidaten am Ende bestätigt sind und die Fahrt#-Nummerierung ergeben
+ * sich unverändert aus der bestehenden Logik (boertVorschlag).
+ *
  * nachIndex/einfuegungenSpliceIndex sind bewusst getrennt von der eigentlichen
  * EinzufuegenEintrag-Erzeugung (die kennt Name/Kat./Bemerkung aus dem
  * Formular) — der Aufrufer baut daraus den fertigen Eintrag und splict ihn
@@ -255,6 +270,7 @@ export function autoEinfuegePosition(
   rang: number,
   fahrtAnforderung: number,
   verhindert: ReadonlySet<string>,
+  platzhalterId?: string,
 ): { nachIndex: number | undefined; einfuegungenSpliceIndex: number; innerhalbAnforderung: boolean } {
   // 1. Ziel-Position in `kandidaten` ermitteln — der Index, VOR dem
   //    eingefügt wird (alles ab dort rückt eine Rang-Stufe weiter). Reicht
@@ -268,15 +284,50 @@ export function autoEinfuegePosition(
   const zaehlStart = grenze + paragraph30;
   const rangNachBlock = Math.max(1, rang - paragraph30);
   const fahrtAnforderungNachBlock = Math.max(0, fahrtAnforderung - paragraph30);
-  let zaehler = 0;
+
+  // Platzhalter-Position bestimmen (siehe Dokumentation oben): der
+  // zaehler-Wert, mit dem der PH-Kandidat selbst gezählt würde. Taucht er in
+  // dieser Zählung gar nicht auf (nicht mehr unter den Kandidaten, oder kein
+  // PH gesetzt), bleibt phPosition undefined — der PH ist dann automatisch
+  // wirkungslos.
+  let phPosition: number | undefined;
+  let phArrayIndex: number | undefined;
+  if (platzhalterId !== undefined) {
+    let z = 0;
+    for (let i = zaehlStart; i < kandidaten.length; i += 1) {
+      const zaehltImmer = z >= fahrtAnforderungNachBlock;
+      if (zaehltImmer || !verhindert.has(kandidaten[i].id)) {
+        z += 1;
+        if (kandidaten[i].id === platzhalterId) {
+          phPosition = z;
+          phArrayIndex = i;
+          break;
+        }
+      }
+    }
+  }
+  const phAktiv = phPosition !== undefined && phPosition <= fahrtAnforderungNachBlock;
+
   let ziel = kandidaten.length;
-  for (let i = zaehlStart; i < kandidaten.length; i += 1) {
-    const zaehltImmer = zaehler >= fahrtAnforderungNachBlock;
-    if (zaehltImmer || !verhindert.has(kandidaten[i].id)) {
-      zaehler += 1;
-      if (zaehler === rangNachBlock) {
-        ziel = i;
-        break;
+  if (phAktiv && rangNachBlock <= (phPosition as number)) {
+    // Rang liegt auf oder vor der PH-Position: direkt hinter den PH (und
+    // hinter bereits dort gestapelte frühere Umleitungen, erkennbar als
+    // zusammenhängende Einfügungen direkt im Anschluss an ihn) einsortieren
+    // — die Anker/Geschwister-Logik unten sortiert mehrere Umleitungen
+    // dann automatisch in Rang-Reihenfolge untereinander ein.
+    let i = (phArrayIndex as number) + 1;
+    while (i < kandidaten.length && kandidaten[i].art === "einfuegung") i += 1;
+    ziel = i;
+  } else {
+    let zaehler = 0;
+    for (let i = zaehlStart; i < kandidaten.length; i += 1) {
+      const zaehltImmer = zaehler >= fahrtAnforderungNachBlock;
+      if (zaehltImmer || !verhindert.has(kandidaten[i].id)) {
+        zaehler += 1;
+        if (zaehler === rangNachBlock) {
+          ziel = i;
+          break;
+        }
       }
     }
   }
@@ -336,6 +387,10 @@ export function autoEinfuegePosition(
  * UND von seiner eigenen, laufend neu berechneten Position abhängig sein —
  * das wäre ein Zirkelbezug). Es lebt deshalb nicht in der normalen, direkt
  * getoggelten "bestaetigt"-Menge, sondern wird dort separat hinzugefügt.
+ *
+ * platzhalterId wird unverändert an jeden autoEinfuegePosition-Aufruf
+ * weitergegeben (siehe dort) — gilt nur für "Auto"-Einträge, "Man."-Anker
+ * bleiben davon komplett unberührt.
  */
 export function positioniereAutoEinfuegungen(
   einfuegungenEingabe: EinzufuegenEintrag[],
@@ -344,6 +399,7 @@ export function positioniereAutoEinfuegungen(
   jetzt: Date,
   fahrtAnforderung: number,
   bestaetigtEcht: ReadonlySet<string>,
+  platzhalterId?: string | null,
 ): { einfuegungen: EinzufuegenEintrag[]; autoBestaetigt: Set<string> } {
   const manEintraege = einfuegungenEingabe.filter((e) => e.autoRang === undefined);
   const autoEintraege = einfuegungenEingabe
@@ -365,6 +421,7 @@ export function positioniereAutoEinfuegungen(
       auto.autoRang as number,
       effektiveAnforderung,
       verhindertZwischenstand,
+      platzhalterId ?? undefined,
     );
     const positioniert: EinzufuegenEintrag = { ...auto, nachIndex: platz.nachIndex };
     ergebnis = [
