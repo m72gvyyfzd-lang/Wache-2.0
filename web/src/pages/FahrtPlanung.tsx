@@ -356,8 +356,17 @@ export function FahrtPlanung() {
   // Position sitzt (siehe lib/boertVorschau.ts). "Man."-Einträge bleiben an
   // ihrem fest gewählten Anker unberührt.
   const autoPositioniert = useMemo(
-    () => positioniereAutoEinfuegungen(einfuegungenEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt),
-    [einfuegungenEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt],
+    () =>
+      positioniereAutoEinfuegungen(
+        einfuegungenEingabe,
+        geordnet,
+        aktuelle,
+        jetzt,
+        fahrtAnforderung,
+        bestaetigt,
+        platzhalterId,
+      ),
+    [einfuegungenEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt, platzhalterId],
   );
   const einfuegungen = autoPositioniert.einfuegungen;
   const kandidaten = useMemo(() => mergeKandidaten(geordnet, einfuegungen), [geordnet, einfuegungen]);
@@ -623,7 +632,15 @@ export function FahrtPlanung() {
         autoRang: rang,
       };
       const neueEingabe = [...einfuegungenEingabe, eintrag];
-      const neuPositioniert = positioniereAutoEinfuegungen(neueEingabe, geordnet, aktuelle, jetzt, fahrtAnforderung, bestaetigt);
+      const neuPositioniert = positioniereAutoEinfuegungen(
+        neueEingabe,
+        geordnet,
+        aktuelle,
+        jetzt,
+        fahrtAnforderung,
+        bestaetigt,
+        platzhalterId,
+      );
       if (neuPositioniert.autoBestaetigt.has(`n${eintrag.id}`)) {
         // Ziel-Gesamtzahl bleibt STABIL (wird durch das Einfügen nicht
         // größer) — Grundlage ist die Lage VOR diesem Einfügen (rohe
