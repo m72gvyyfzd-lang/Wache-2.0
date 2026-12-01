@@ -84,6 +84,41 @@ function jobLabel(job: JobEintrag): string {
 }
 
 /**
+ * "5. Mann zu Buch bringen" (Versetzliste Einsatzstation, Vergabe-Liste,
+ * nur SoRa/NeRa): ab der im 5.Mann-Popup eingetragenen Zeit (Abt.Zeit + 4
+ * Std., siehe pages/Versetzlisten.tsx) muss der Lotse wieder als 5. Mann
+ * zurückgeholt werden — Warnung 15 Min. davor, Alarm ab Überschreitung
+ * (gleiches Muster wie die Listenvergabe-Abteilung in abrufMeldungen).
+ * Erlischt automatisch, sobald die Zeit entfernt (Reset) oder der Lotse
+ * zurückgeholt wurde (die Abteilung fällt dann aus abteilungen heraus).
+ */
+function fuenferMannMeldungen(daten: MeldungsDaten, jetzt: Date): Meldung[] {
+  const meldungen: Meldung[] = [];
+  for (const a of daten.abteilungen) {
+    if (!a.fuenfterMannZeit) continue;
+    const rest = a.fuenfterMannZeit.getTime() - jetzt.getTime();
+    if (rest <= 0) {
+      meldungen.push({
+        id: `fuenfter-mann-alarm-${a.id}`,
+        stufe: "alarm",
+        art: "5. Mann zu Buch bringen",
+        zeit: a.fuenfterMannZeit,
+        text: `${a.lotsenName} als 5. Mann zu Buch bringen — fällig seit ${formatUhrzeit(a.fuenfterMannZeit)}`,
+      });
+    } else if (rest <= ABRUF_VORWARNUNG_MS) {
+      meldungen.push({
+        id: `fuenfter-mann-warnung-${a.id}`,
+        stufe: "warnung",
+        art: "5. Mann bald zu Buch bringen",
+        zeit: a.fuenfterMannZeit,
+        text: `${a.lotsenName} um ${formatUhrzeit(a.fuenfterMannZeit)} als 5. Mann zu Buch bringen`,
+      });
+    }
+  }
+  return meldungen;
+}
+
+/**
  * Abruf-Überwachung (Einsatzplanung): für jeden geplanten Lotsen gilt
  * gepl. Abruf = Abteilzeit − Abrufzeit. Ist der Lotse dann noch nicht
  * abgerufen: Warnung ab 15 Min. davor, Alarm ab Überschreitung — der Alarm
@@ -466,6 +501,7 @@ export function berechneMeldungen(daten: MeldungsDaten, jetzt: Date, settings: A
     ...vorlaufMeldungen(daten, jetzt),
     ...namensMeldungen(daten),
     ...listenvergabeMeldungen(daten, jetzt, settings),
+    ...fuenferMannMeldungen(daten, jetzt),
   ]);
 }
 
@@ -502,6 +538,8 @@ const MELDUNGS_ROUTEN: Record<string, string> = {
   "Seestation: Lotse fehlt": "/seestation",
   "Vorlauf Seestation knapp": "/seestation",
   "Doppelter Lotsenname": "/einsatzstation",
+  "5. Mann zu Buch bringen": "/versetzlisten",
+  "5. Mann bald zu Buch bringen": "/versetzlisten",
 };
 
 export function routeFuerMeldungsArt(art: string): string | undefined {

@@ -14,7 +14,8 @@ import { Switch } from "../components/SeestationModals";
 import type { Abteilung } from "../data/types";
 import { ausDatumUndZeit, toLocalDateInput, toLocalTimeInput } from "../lib/datetime";
 import { formatUhrzeit } from "../lib/format";
-import { etaSeestation } from "../lib/seestation";
+import { positionFuenfterMann } from "../lib/lotsenOrdnung";
+import { etaSeestation, sortiereSeestation, zeilenAusAbteilungen, zeilenAusSeestationLotsen } from "../lib/seestation";
 import { gekoppelteAgAbteilungen } from "../lib/agKopplung";
 import { useData } from "../state/DataContext";
 import "./Versetzliste.css";
@@ -41,6 +42,90 @@ interface AbgeschoepfterLotse {
 function eintragLabel(abteilung: Abteilung): string {
   if (abteilung.vNr !== undefined) return abteilung.schiffsname ?? "?";
   return [abteilung.typLabel, abteilung.schiffsname].filter(Boolean).join(" ");
+}
+
+/** "5. Mann zu Buch bringen" ist nur für Sonderradar/Nebelradar-Lotsen der
+ *  Vergabe-Liste vorgesehen (siehe lib/coreJob.ts::vonTypeLabel). */
+function istSoRaNeRa(abteilung: Abteilung): boolean {
+  return abteilung.typLabel === "SoRa" || abteilung.typLabel === "NeRa";
+}
+
+/** "letzter Mann" auf der Seestation: Jobs 1+1/2+2 fahren normalerweise
+ *  nicht zur Seestation (siehe coreJob.ts::OHNE_V_NR_TYPEN), können aber
+ *  darüber hinter dem letzten anwesenden Lotsen eingegliedert werden. */
+function ist1Plus1Oder2Plus2(abteilung: Abteilung): boolean {
+  return abteilung.typLabel === "1+1" || abteilung.typLabel === "2+2";
+}
+
+const ZUSAETZE = ["A", "B", "C", "D"] as const;
+
+/** "Zu Buch": der Zeitpunkt, ab dem ein SoRa/NeRa-Lotse wieder als 5. Mann
+ *  zurückgeholt werden muss — Abt.Zeit + 4 Std., rein abgeleitet, nicht
+ *  separat gespeichert. */
+function zuBuchZeit(abteilZeit: Date): Date {
+  return new Date(abteilZeit.getTime() + 4 * 3_600_000);
+}
+
+/** Doppelklick-Popup "5. Mann zu Buch bringen" (Vergabe-Liste, nur SoRa/
+ *  NeRa): Abt.Zeit editierbar (überschreibt die echte Abteilzeit), "Zu
+ *  Buch" wird live daraus abgeleitet (Abt.Zeit + 4 Std.) und ist rein
+ *  informativ. OK speichert Abt.Zeit UND die daraus berechnete 5.Mann-Zeit,
+ *  Reset entfernt nur die 5.Mann-Zeit (die Abt.Zeit bleibt unangetastet). */
+function FuenferMannModal({
+  initial,
+  onUebernehmen,
+  onReset,
+  onAbbrechen,
+}: {
+  initial: { abteilZeit: Date; hatFuenfterMannZeit: boolean };
+  onUebernehmen: (wert: { abteilZeit: Date; fuenfterMannZeit: Date }) => void;
+  onReset: () => void;
+  onAbbrechen: () => void;
+}) {
+  const [abtDatum, setAbtDatum] = useState(toLocalDateInput(initial.abteilZeit));
+  const [abtZeit, setAbtZeit] = useState(toLocalTimeInput(initial.abteilZeit));
+  const neueAbteilZeit = ausDatumUndZeit(abtDatum, abtZeit);
+  return (
+    <div className="job-form">
+      <div className="job-form__row">
+        <label>
+          Datum
+          <input type="date" value={abtDatum} onChange={(e) => setAbtDatum(e.target.value)} />
+        </label>
+        <label>
+          Abt. Zeit
+          <input type="time" value={abtZeit} onChange={(e) => setAbtZeit(e.target.value)} required />
+        </label>
+      </div>
+      <div className="job-form__row">
+        <label>
+          Zu Buch
+          <output className="job-form__abtzeit">
+            {neueAbteilZeit ? formatUhrzeit(zuBuchZeit(neueAbteilZeit)) : "–"}
+          </output>
+        </label>
+      </div>
+      <div className="job-form__actions">
+        <button type="button" className="btn btn--ghost" onClick={onAbbrechen}>
+          Abbrechen
+        </button>
+        {initial.hatFuenfterMannZeit && (
+          <button type="button" className="btn" onClick={onReset}>
+            Reset
+          </button>
+        )}
+        <span className="job-form__spacer" />
+        <button
+          type="button"
+          className="btn btn--accent"
+          disabled={neueAbteilZeit === undefined}
+          onClick={() => neueAbteilZeit && onUebernehmen({ abteilZeit: neueAbteilZeit, fuenfterMannZeit: zuBuchZeit(neueAbteilZeit) })}
+        >
+          OK
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** Doppelklick auf eine Zeile "Lotsen im Revier": Abt.Zeit, Ankert-Status
@@ -117,11 +202,16 @@ export function Versetzlisten() {
     jobs,
     abteilungen,
     macheAbteilungRueckgaengig,
+    entferneAbteilung,
     updateAbteilung,
     seeAbteilungen,
     macheSeeAbteilungRueckgaengig,
     seestationLotsen,
+    addSeestationLotse,
     updateSeestationLotse,
+    lotsen,
+    aktuelleFahrt,
+    verschiebeLotse,
   } = useData();
 
   const [reiter, setReiter] = useState<Reiter>("einsatzstation");
@@ -134,6 +224,10 @@ export function Versetzlisten() {
   /** offene Rückfrage "AG-Lotsen mitnehmen?" beim Melden eines Trägers als
    *  auf der Seestation angekommen */
   const [agFrage, setAgFrage] = useState<{ traeger: Abteilung; agLotsen: Abteilung[] } | null>(null);
+  /** Doppelklick-Popup "5. Mann zu Buch bringen" (Vergabe-Liste, SoRa/NeRa) */
+  const [fuenferMannAbteilung, setFuenferMannAbteilung] = useState<Abteilung | null>(null);
+  /** Rückfrage vorm eigentlichen Zurückholen über den "5.Mann"-Button */
+  const [fuenferMannFrage, setFuenferMannFrage] = useState<Abteilung | null>(null);
 
   // ---- Reiter 1: Einsatzstation ----
   // Lotsen, die schon auf der Seestation angekommen sind ("Auf Station"),
@@ -222,6 +316,58 @@ export function Versetzlisten() {
   // die App vorher nach — sie können an Bord bleiben.
   const kannAufSeestation = ausgewaehlt !== null && ausgewaehlt.vNr !== undefined && !ausgewaehlt.aufSeestation;
 
+  // ---- "5.Mann": derselbe Knopf-Platz wie "Auf Seestation" zeigt bei
+  // ausgewähltem SoRa/NeRa-Eintrag der Vergabe-Liste stattdessen "5.Mann"
+  // (aktiv erst, sobald im Popup eine 5.Mann-Zeit eingetragen wurde).
+  const zeigeFuenferMannButton = ausgewaehlt !== null && ausgewaehlt.vNr === undefined && istSoRaNeRa(ausgewaehlt);
+  const kannFuenferMann = zeigeFuenferMannButton && ausgewaehlt?.fuenfterMannZeit !== undefined;
+
+  // ---- "Auf Seestation" (Vergabe-Liste, 1+1/2+2): derselbe Knopf-Platz
+  // bleibt bei "Auf Seestation" beschriftet, wird aber erst bei einem
+  // 1+1/2+2-Eintrag der Vergabe-Liste aktiv — der Lotse wird dann als
+  // "letzter Mann" eigenständig auf der Seestation-Liste eingetragen
+  // (V-Nr. des zuletzt anwesenden Lotsen + nächster freier Zusatz),
+  // ohne Rückbindung an die ursprüngliche Abteilung.
+  const zeigeAufSeestationVergabe =
+    ausgewaehlt !== null && ausgewaehlt.vNr === undefined && ist1Plus1Oder2Plus2(ausgewaehlt);
+  const kannAufSeestationVergabe = zeigeAufSeestationVergabe;
+
+  function letzterMannAufSeestation(abteilung: Abteilung) {
+    const pool = sortiereSeestation([
+      ...zeilenAusAbteilungen(abteilungen),
+      ...zeilenAusSeestationLotsen(seestationLotsen),
+    ]).filter((z) => z.aufStation);
+    const basisVNr = pool.at(-1)?.vNr ?? 0;
+    const zusatz = ZUSAETZE.find((z) => !seestationLotsen.some((l) => l.vNr === basisVNr && l.zusatz === z));
+    if (!zusatz) return;
+    addSeestationLotse({
+      vNr: basisVNr,
+      zusatz,
+      name: abteilung.lotsenName,
+      kategorie: abteilung.lotsenKategorie,
+      elbehafen: abteilung.elbehafen,
+      aufStation: true,
+    });
+    entferneAbteilung(abteilung.id);
+    setAuswahl(null);
+  }
+
+  /** Holt einen SoRa/NeRa-Lotsen von der Vergabe-Liste als 5. Mann zurück
+   *  auf die Einsatzstation-Liste — dieselbe Regel wie beim Neuanlegen
+   *  (siehe lib/lotsenOrdnung.ts::positionFuenfterMann), nur dass der Lotse
+   *  schon existiert und per verschiebeLotse eingeordnet statt neu angelegt
+   *  wird. Die Positions-Berechnung geschieht VOR dem Rückgängigmachen, da
+   *  sortiereUndNummeriere abgeteilte Lotsen ohnehin ausblendet — der
+   *  zurückkehrende Lotse zählt also korrekt nicht zu sich selbst. */
+  function holeFuenftenMannZurueck(abteilung: Abteilung) {
+    const quellIndex = lotsen.findIndex((l) => l.name === abteilung.lotsenName && l.abgeteilt);
+    const platz = positionFuenfterMann(lotsen, aktuelleFahrt);
+    macheAbteilungRueckgaengig(abteilung.id);
+    if (quellIndex !== -1 && platz.nachIndex !== undefined) {
+      verschiebeLotse(quellIndex, platz.nachIndex);
+    }
+  }
+
   function setzeAufSeestation(ids: number[]) {
     for (const id of ids) updateAbteilung(id, { aufSeestation: true });
     setAuswahl(null);
@@ -281,17 +427,28 @@ export function Versetzlisten() {
               Versetzliste Seestation
             </button>
           </div>
-          {reiter === "einsatzstation" && (
-            <button
-              type="button"
-              className="btn btn--accent"
-              disabled={!kannAufSeestation}
-              onClick={handleAufSeestation}
-              data-testid="auf-seestation"
-            >
-              Auf Seestation
-            </button>
-          )}
+          {reiter === "einsatzstation" &&
+            (zeigeFuenferMannButton ? (
+              <button
+                type="button"
+                className="btn btn--accent"
+                disabled={!kannFuenferMann}
+                onClick={() => ausgewaehlt && setFuenferMannFrage(ausgewaehlt)}
+                data-testid="fuenfter-mann"
+              >
+                5.Mann
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--accent"
+                disabled={zeigeAufSeestationVergabe ? !kannAufSeestationVergabe : !kannAufSeestation}
+                onClick={() => (zeigeAufSeestationVergabe && ausgewaehlt ? letzterMannAufSeestation(ausgewaehlt) : handleAufSeestation())}
+                data-testid="auf-seestation"
+              >
+                Auf Seestation
+              </button>
+            ))}
           <button
             type="button"
             className="btn btn--accent"
@@ -354,6 +511,7 @@ export function Versetzlisten() {
                   <th>Schiffsname</th>
                   <th>Lotsenname</th>
                   <th className="num zentriert">Abteilzeit</th>
+                  <th className="num zentriert">5.Mann</th>
                 </tr>
               </thead>
               <tbody>
@@ -362,6 +520,7 @@ export function Versetzlisten() {
                     key={a.id}
                     className={"row-click" + (auswahl === a.id ? " ist-ausgewaehlt" : "")}
                     onClick={() => setAuswahl((aktiv) => (aktiv === a.id ? null : a.id))}
+                    onDoubleClick={() => istSoRaNeRa(a) && setFuenferMannAbteilung(a)}
                   >
                     <td className="zentriert schmal">
                       <Badge>{a.typLabel}</Badge>
@@ -369,9 +528,10 @@ export function Versetzlisten() {
                     <td className="cell-name">{a.schiffsname ?? "–"}</td>
                     <td>{a.lotsenName}</td>
                     <td className="num zentriert">{formatUhrzeit(a.abteilZeit)}</td>
+                    <td className="num muted zentriert">{a.fuenfterMannZeit ? formatUhrzeit(a.fuenfterMannZeit) : "–"}</td>
                   </tr>
                 ))}
-                {vergabe.length === 0 && <LeereZeile spalten={4} />}
+                {vergabe.length === 0 && <LeereZeile spalten={5} />}
               </tbody>
             </table>
           </div>
@@ -449,6 +609,49 @@ export function Versetzlisten() {
       {frageOffen && rueckgaengigFrage !== "" && (
         <Modal title="Rückgängig" onClose={() => setFrageOffen(false)} maxWidth="380px">
           <FrageModal frage={rueckgaengigFrage} onJa={handleRueckgaengigJa} onNein={() => setFrageOffen(false)} />
+        </Modal>
+      )}
+
+      {fuenferMannAbteilung && (
+        <Modal
+          title={fuenferMannAbteilung.lotsenName}
+          onClose={() => setFuenferMannAbteilung(null)}
+          maxWidth="320px"
+          titelZentriert
+        >
+          <FuenferMannModal
+            initial={{
+              abteilZeit: fuenferMannAbteilung.abteilZeit,
+              hatFuenfterMannZeit: fuenferMannAbteilung.fuenfterMannZeit !== undefined,
+            }}
+            onUebernehmen={(wert) => {
+              updateAbteilung(fuenferMannAbteilung.id, {
+                abteilZeit: wert.abteilZeit,
+                fuenfterMannZeit: wert.fuenfterMannZeit,
+              });
+              setFuenferMannAbteilung(null);
+            }}
+            onReset={() => {
+              updateAbteilung(fuenferMannAbteilung.id, { fuenfterMannZeit: undefined });
+              setFuenferMannAbteilung(null);
+            }}
+            onAbbrechen={() => setFuenferMannAbteilung(null)}
+          />
+        </Modal>
+      )}
+
+      {fuenferMannFrage && (
+        <Modal title="5. Mann" onClose={() => setFuenferMannFrage(null)} maxWidth="380px" titelZentriert>
+          <FrageModal
+            zentriert
+            frage={`Soll ${fuenferMannFrage.lotsenName} jetzt als 5. Mann zu Buch gebracht werden?`}
+            onJa={() => {
+              holeFuenftenMannZurueck(fuenferMannFrage);
+              setAuswahl(null);
+              setFuenferMannFrage(null);
+            }}
+            onNein={() => setFuenferMannFrage(null)}
+          />
         </Modal>
       )}
 
