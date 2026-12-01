@@ -65,20 +65,30 @@ const ZEIT_RE = /^\d{1,2}:\d{2}$/;
  *  führen dasselbe Muster in einer rechten Spalte — eine falsch
  *  hochgeladene Datei würde sonst als gültige Tendertafel durchgehen. */
 const DATUM_ZEIT_RE = /^(\d{1,2}\.\d{1,2}\.)\s+(\d{1,2}:\d{2})$/;
-/** V-Nrn sind mindestens zweistellig (mit optionalem Zusatz A–D) — meist
- *  drei-, inzwischen auch vierstellig, sobald der Zähler über 999 läuft.
- *  Nach oben bewusst offen, damit ein weiterer Stellenzuwachs künftig nicht
- *  erneut zum selben Fehlbild führt (V-Nr. landet im Schiffsnamen, siehe
- *  parseBlock). Einstellige Zahlen bleiben außen vor — das sind die
- *  Kategorien. */
+/** V-Nrn ab zwei Stellen sind damit eindeutig (mit optionalem Zusatz A–D)
+ *  — meist drei-, inzwischen auch vierstellig, sobald der Zähler über 999
+ *  läuft. Nach oben bewusst offen, damit ein weiterer Stellenzuwachs
+ *  künftig nicht erneut zum selben Fehlbild führt (V-Nr. landet im
+ *  Schiffsnamen, siehe parseBlock). Eine EINSTELLIGE V-Nr. (1–9, der
+ *  Zähler läuft periodisch wieder bei 1 los) ist mit der Kat.-Spalte nicht
+ *  über den bloßen Zelleninhalt zu unterscheiden — beide stehen dann als
+ *  blanke einstellige Zahl in derselben Zeile. Das übernimmt stattdessen
+ *  parseBlock anhand der Spaltenreihenfolge (siehe KAT_RE). */
 const VNR_RE = /^\d{2,}\s*[A-D]?$/i;
 /** Neben H (Hamburg), K (Kanal/NOK) und EH (Elbehafen) schreibt die Tafel
  *  auch ausgeschriebene Kurzziele in die Bestimmungs-Spalte ("BÜTZ" =
  *  Bützfleth, "STADE") — ohne Erkennung würden sie dem Schiffsnamen
  *  zugeschlagen ("CORELLI BÜTZ"). */
 const BEST_RE = /^(H|K|EH|BÜTZ|STADE)$/i;
-/** Kategorie: einstellige Zahl oder AGF-Form ("AGF 3/7", "Agf3+"). */
+/** Kategorie: einstellige Zahl oder AGF-Form ("AGF 3/7", "Agf3+"). Die
+ *  blanke einstellige Zahl ist zweideutig mit einer einstelligen V-Nr.
+ *  (siehe VNR_RE) — in der Tendertafel steht die Spaltenfolge aber immer
+ *  fest als Kat. → Best. → (T/B) → V-Nr., deshalb gilt in parseBlock: die
+ *  ERSTE blanke Zahl je Eintrag ist die Kat., jede WEITERE die V-Nr. */
 const KAT_RE = /^(\d|agf\s*\d(\s*\/\s*\d)?\+?)$/i;
+/** Teilmenge von KAT_RE: nur die blanke, zweideutige einstellige Zahl —
+ *  nicht die AGF-Form, die eindeutig Kat. ist. */
+const KAT_ZAHL_RE = /^\d$/;
 
 /** Fallback-Trenner Schiff|Lotse, falls im Dokument keine einzige V-Nr.
  *  steht (dann lässt sich nichts kalibrieren) — der Wert des früheren
@@ -194,7 +204,15 @@ function parseBlock(block: Block, trenner: number): TenderEintrag {
       } else if (VNR_RE.test(text)) {
         anhaengen("vNr", text);
       } else if (KAT_RE.test(text)) {
-        anhaengen("kat", text);
+        // Eine blanke einstellige Zahl ist zweideutig (siehe KAT_ZAHL_RE):
+        // die erste je Eintrag ist die Kat., jede weitere (Spaltenfolge
+        // Kat. → Best. → V-Nr., siehe KAT_RE) die V-Nr. Die AGF-Form ist
+        // nie zweideutig und zählt immer als Kat.
+        if (KAT_ZAHL_RE.test(text) && eintrag.kat !== "") {
+          anhaengen("vNr", text);
+        } else {
+          anhaengen("kat", text);
+        }
       } else {
         // Alles Übrige links des Trenners ist Schiffsname (auch mehrzeilig).
         anhaengen("schiff", text);
