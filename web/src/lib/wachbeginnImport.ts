@@ -153,6 +153,20 @@ function parseZeitMitTag(text: string, jetzt: Date): Date | undefined {
   return zeit ? zeitAmNaechstenTag(zeit.h, zeit.m, jetzt) : undefined;
 }
 
+/** Ticker-Zeit aus der Bemerkungs-Spalte (NOK): toleriert gängige Präfixe
+ *  vor der eigentlichen Zeit — "ca 0600", "ca. 0600", "ca0600", "-0600"
+ *  o.ä. — die beim Erkennen verworfen werden, übrig bleibt nur die reine
+ *  Zeit. Enthält die Bemerkung keine so erkennbare Zeit, liefert die
+ *  Funktion undefined und der Text bleibt unangetastet als Freitext
+ *  erhalten (siehe baueNokJobs). Nur hier toleriert, nicht in der
+ *  strengen parseZeit (die auch für die reinen Zeit-Spalten HH/FkW/
+ *  Stade/Holt/Kuden gilt). */
+function parseTickerZeitMitTag(text: string, jetzt: Date): Date | undefined {
+  const ohnePraefix = text.trim().replace(/^(?:ca\.?|[-~])\s*/i, "");
+  const zeit = parseZeit(text) ?? parseZeit(ohnePraefix);
+  return zeit ? zeitAmNaechstenTag(zeit.h, zeit.m, jetzt) : undefined;
+}
+
 /** "12.08." + "22:30" → Datum; das Jahr wird so gewählt, dass das Ergebnis
  *  in der Nähe von "jetzt" liegt (Jahreswechsel-sicher). */
 function parseDatumZeit(tagMonat: string, zeitText: string, jetzt: Date): Date | undefined {
@@ -316,7 +330,7 @@ function baueNokJobs(sektion: TafelSektion | undefined, jetzt: Date, jobs: Omit<
     };
     if (kat !== "") job.kategorie = normalisiereSchiffsKat(kat);
     if (bem !== "") {
-      const ticker = parseZeitMitTag(bem, jetzt);
+      const ticker = parseTickerZeitMitTag(bem, jetzt);
       if (ticker) job.ticker = ticker;
       else job.bemerkung = bem;
     }
