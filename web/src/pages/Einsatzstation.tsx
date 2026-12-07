@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LOTSEN_KATEGORIEN } from "@wache/core";
+import { DsgvoHinweis } from "../components/DsgvoHinweis";
 import { FrageModal } from "../components/FrageModal";
 import { LotseForm } from "../components/LotseForm";
 import { Modal } from "../components/Modal";
@@ -355,6 +356,7 @@ export function Einsatzstation() {
               onKeyDown={(e) => handleTextTaste(e, quickEdit.spalte === "name" ? "name" : "bemerkung", false)}
             />
           )}
+          {quickEdit.spalte === "name" && <DsgvoHinweis />}
           {(quickEdit.spalte === "toern2Plus2" ||
             quickEdit.spalte === "toernWb" ||
             quickEdit.spalte === "toernWr" ||

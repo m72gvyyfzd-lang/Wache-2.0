@@ -253,3 +253,20 @@ tr.row-click {
 .tabelle-scroll thead th.seestation-table__divider {
   background: var(--surface-2);
 }
+
+/* Hinweis unter Namens-Eingabefeldern im DSGVO-/Pseudonym-Modus (siehe
+   components/DsgvoHinweis.tsx) — rückt dicht unter die Eingabezeile. */
+.dsgvo-hinweis {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.job-form > .dsgvo-hinweis {
+  margin-top: -8px;
+}
+
+.quick-edit > .dsgvo-hinweis {
+  margin-top: 6px;
+}

@@ -86,7 +86,7 @@ function parseImport(text: string): EhListeDaten | null {
 }
 
 export function EhListe() {
-  const { lotsen, setLotsenListe, ehListe, setEhListe } = useData();
+  const { lotsen, setLotsenListe, ehListe, setEhListe, echterName } = useData();
   // null = noch kein "Check Update" in dieser Sitzung ausgeführt
   const [updateListe, setUpdateListe] = useState<UpdateZeile[] | null>(null);
   // Einträge, die in der EH-Liste stehen, aber im zuletzt importierten
@@ -115,10 +115,16 @@ export function EhListe() {
 
   const ausgewaehlt = auswahl !== null ? (eintraege[auswahl] ?? null) : null;
   const gewaehlteUpdates = updateListe?.filter((u) => u.gewaehlt) ?? [];
+  // Die EH-Liste führt dauerhaft die echten Namen. Im DSGVO-Modus stehen in
+  // der Lotsenliste Pseudonyme — jeder Abgleich mit der EH-Liste läuft
+  // deshalb über den echten Namen des Lotsen (ohne DSGVO-Modus identisch
+  // mit dem gespeicherten Namen), sonst gerieten Pseudonyme in die Liste
+  // und deren Export.
+  const passtLotse = (lotsenName: string, name: string) => passtNameGenau(echterName(lotsenName), name);
   // Wie oft ein Name in der Einsatzstation vorkommt — 2+ Treffer sind ein
   // Konflikt (doppelte Namen dort), dann bleibt der Lotse für diese Runde
   // unangetastet (weder EH-Liste noch Einsatzstation).
-  const zaehleTreffer = (name: string) => lotsen.filter((l) => passtNameGenau(l.name, name)).length;
+  const zaehleTreffer = (name: string) => lotsen.filter((l) => passtLotse(l.name, name)).length;
 
   function handleCheckUpdate() {
     if (importAktiv) return; // Update-Tabelle stammt vom Import, nicht überschreiben
@@ -128,9 +134,10 @@ export function EhListe() {
     const neue: UpdateZeile[] = [];
     for (const l of lotsen) {
       if (!l.elbehafen) continue;
-      if (eintraege.some((e) => passtNameGenau(e.name, l.name))) continue;
-      if (neue.some((n) => passtNameGenau(n.name, l.name))) continue;
-      neue.push({ name: l.name, kategorie: l.kategorie, gewaehlt: false, typ: "neu" });
+      const name = echterName(l.name);
+      if (eintraege.some((e) => passtNameGenau(e.name, name))) continue;
+      if (neue.some((n) => passtNameGenau(n.name, name))) continue;
+      neue.push({ name, kategorie: l.kategorie, gewaehlt: false, typ: "neu" });
     }
     setUpdateListe(neue);
   }
@@ -171,8 +178,8 @@ export function EhListe() {
 
     setLotsenListe(
       lotsen.map((l) => {
-        if (aufnahme.some((a) => passtNameGenau(a.name, l.name))) return { ...l, elbehafen: true };
-        if (austrittOk.some((a) => passtNameGenau(a.name, l.name))) return { ...l, elbehafen: false };
+        if (aufnahme.some((a) => passtLotse(l.name, a.name))) return { ...l, elbehafen: true };
+        if (austrittOk.some((a) => passtLotse(l.name, a.name))) return { ...l, elbehafen: false };
         return l;
       }),
     );

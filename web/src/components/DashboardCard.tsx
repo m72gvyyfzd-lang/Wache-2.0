@@ -45,6 +45,7 @@ export function DashboardCard({ tonAn }: DashboardCardProps) {
     setVorschau,
     agPlanungEinstellungen,
     setAgPlanungEinstellungen,
+    dsgvo,
   } = useData();
 
   // Meldungen + Zeit-Tick kommen aus dem geteilten Hook (auch die Navi
@@ -116,12 +117,19 @@ export function DashboardCard({ tonAn }: DashboardCardProps) {
     .map((m) => m.id)
     .join("|");
   const bekannteMeldungen = useRef<Set<string>>(new Set());
+  const letzterDsgvoSchalter = useRef(dsgvo.schalter);
   useEffect(() => {
     const aktuelle = tonSchluessel === "" ? [] : tonSchluessel.split("|");
-    const neue = aktuelle.filter((id) => !bekannteMeldungen.current.has(id));
+    // DSGVO-Schalter umgelegt: die Lotsennamen (und damit die aus ihnen
+    // gebildeten Meldungs-IDs) wurden nur getauscht — das ist keine neue
+    // Meldung und bleibt still. Namen und Schalter wechseln im selben
+    // Render (siehe DataContext::setDsgvoSchalter).
+    const namenGetauscht = letzterDsgvoSchalter.current !== dsgvo.schalter;
+    letzterDsgvoSchalter.current = dsgvo.schalter;
+    const neue = namenGetauscht ? [] : aktuelle.filter((id) => !bekannteMeldungen.current.has(id));
     bekannteMeldungen.current = new Set(aktuelle);
     if (neue.length > 0 && tonAn) spieleAlarmTon();
-  }, [tonSchluessel, tonAn]);
+  }, [tonSchluessel, tonAn, dsgvo.schalter]);
 
   // Nur noch nicht (vollständig) abgeteilte Jobs zählen — dieselbe
   // Sichtbarkeits-Regel wie auf Tafel Brb selbst (siehe Jobs.tsx::sichtbar).

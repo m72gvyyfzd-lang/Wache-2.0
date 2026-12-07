@@ -13,6 +13,7 @@ import type {
   SeeSchiff,
   SeestationLotse,
 } from "../data/types";
+import type { DsgvoZustand, PseudonymZuordnung } from "../lib/pseudonym";
 
 // v3: interne Job-ID (id) statt jobNr, AG-Verknüpfung über agJobId.
 const JOBS_KEY = "wache.jobs.v3";
@@ -210,6 +211,84 @@ export const FAHRT_PLANUNG_KEY = "wache.fahrtplanung.v1";
 export function loescheFahrtPlanung(): void {
   localStorage.removeItem(FAHRT_PLANUNG_KEY);
   loescheFahrtRueckgaengig();
+}
+
+/** Roh-Zugriff auf die beiden Speicherstände der Fahrt-Planungs-Seite, die
+ *  Lotsennamen enthalten: der Entwurf (`einfuegungen[].name`) und der
+ *  Rückgängig-Schnappschuss (`lotsen[].name` sowie dessen eingebetteter
+ *  Entwurf). Bewusst auf dem rohen JSON — so bleiben alle übrigen Felder
+ *  (inkl. der als ISO-String gespeicherten Datumswerte) unangetastet. */
+function fahrtPlanungNamensListen(): { key: string; daten: Record<string, unknown>; listen: { name?: unknown }[][] }[] {
+  const ergebnis: { key: string; daten: Record<string, unknown>; listen: { name?: unknown }[][] }[] = [];
+  const alsListe = (wert: unknown) => (Array.isArray(wert) ? (wert as { name?: unknown }[]) : []);
+  for (const key of [FAHRT_PLANUNG_KEY, FAHRT_RUECKGAENGIG_KEY]) {
+    const raw = localStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const daten = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof daten !== "object" || daten === null) continue;
+      const eingebettet = daten.fahrtPlanung as Record<string, unknown> | undefined;
+      ergebnis.push({
+        key,
+        daten,
+        listen: [alsListe(daten.einfuegungen), alsListe(daten.lotsen), alsListe(eingebettet?.einfuegungen)],
+      });
+    } catch {
+      // unlesbarer Stand: die Seite selbst verwirft ihn beim Laden ebenfalls
+    }
+  }
+  return ergebnis;
+}
+
+/** Alle Lotsennamen aus Fahrt-Planungs-Entwurf und Rückgängig-Schnappschuss
+ *  (DSGVO-Schalter: auch sie brauchen ein Pseudonym). */
+export function namenInFahrtPlanung(): string[] {
+  const namen: string[] = [];
+  for (const { listen } of fahrtPlanungNamensListen()) {
+    for (const liste of listen) {
+      for (const eintrag of liste) if (typeof eintrag.name === "string") namen.push(eintrag.name);
+    }
+  }
+  return namen;
+}
+
+/** Tauscht die Lotsennamen in Fahrt-Planungs-Entwurf und Rückgängig-
+ *  Schnappschuss (DSGVO-Schalter). Nur aufrufen, solange die
+ *  Fahrt-Planungs-Seite nicht geöffnet ist — sie hält ihren Entwurf im
+ *  eigenen Zustand und schriebe ihn sonst unverändert zurück. */
+export function benenneFahrtPlanungUm(umbenennen: (name: string) => string): void {
+  for (const { key, daten, listen } of fahrtPlanungNamensListen()) {
+    for (const liste of listen) {
+      for (const eintrag of liste) if (typeof eintrag.name === "string") eintrag.name = umbenennen(eintrag.name);
+    }
+    localStorage.setItem(key, JSON.stringify(daten));
+  }
+}
+
+/** DSGVO-/Demo-Modus: Schalterstellung + Zuordnung echt ↔ Pseudonym der
+ *  aktuellen Wache (siehe lib/pseudonym.ts). */
+export const DSGVO_KEY = "wache.dsgvo.v1";
+
+export function ladeDsgvo(): DsgvoZustand {
+  const leer: DsgvoZustand = { schalter: false, zuordnung: null };
+  const raw = localStorage.getItem(DSGVO_KEY);
+  if (!raw) return leer;
+  try {
+    const daten = JSON.parse(raw) as { schalter?: unknown; zuordnung?: unknown };
+    const istEintrag = (z: unknown): z is PseudonymZuordnung => {
+      if (typeof z !== "object" || z === null) return false;
+      const { echt, pseudonym } = z as Record<string, unknown>;
+      return typeof echt === "string" && typeof pseudonym === "string";
+    };
+    const zuordnung = Array.isArray(daten.zuordnung) ? (daten.zuordnung as unknown[]).filter(istEintrag) : null;
+    return { schalter: daten.schalter === true, zuordnung };
+  } catch {
+    return leer;
+  }
+}
+
+export function speichereDsgvo(zustand: DsgvoZustand): void {
+  localStorage.setItem(DSGVO_KEY, JSON.stringify(zustand));
 }
 
 export function ladeAbteilungen(): Abteilung[] {

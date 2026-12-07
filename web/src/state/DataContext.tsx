@@ -18,10 +18,15 @@ import { setAgPlanungEinstellungen as setAgPlanungEinstellungenSingleton } from 
 import type { AgPlanungEinstellungen } from "../lib/seestation";
 import { toernFeldFuerTypLabel } from "../lib/listenvergabe";
 import { fuegeLotseEin, tauschePositionen, verschiebeHinter } from "../lib/lotsenOrdnung";
+import { erweitereZuordnung, namenInStores, pseudonymisiereEingaben, zuEcht, zuPseudonym } from "../lib/pseudonym";
+import type { DsgvoZustand, PseudonymZuordnung, Umbenenner } from "../lib/pseudonym";
 import {
+  benenneFahrtPlanungUm,
+  DSGVO_KEY,
   ladeAbteilungen,
   ladeAktuelleFahrt,
   ladeANrZaehler,
+  ladeDsgvo,
   ladeEhListe,
   ladeHwBrb,
   ladeVorschauAktiv,
@@ -37,9 +42,11 @@ import {
   ladeSeestationLotsen,
   ladeVerbrauchteVNrn,
   ladeVNrStart,
+  namenInFahrtPlanung,
   speichereAbteilungen,
   speichereAktuelleFahrt,
   speichereANrZaehler,
+  speichereDsgvo,
   speichereHwBrb,
   speichereJobIdZaehler,
   speichereJobs,
@@ -137,8 +144,29 @@ interface DataContextValue {
   /** Wachbeginn-Import (nach resetAlles): setzt Jobs, Lotsen, See-Schiffe,
    *  Auf-Seestation-Lotsen, Abteilungen (Fahrwasser-Lotsen der Tendertafel)
    *  sowie aktuelle Fahrt und letzte V-Nr. (inkl. neuem vNrStart) in einem
-   *  Schritt aus den PDF-Exporten. */
-  importiereWache: (daten: WachImportDaten) => void;
+   *  Schritt aus den PDF-Exporten. `zuordnung`: die Pseudonym-Tabelle,
+   *  falls `daten` bereits pseudonymisiert übergeben wird (DSGVO-Schalter
+   *  aktiv) — sonst null, die Wache hat dann keine Zuordnung. */
+  importiereWache: (daten: WachImportDaten, zuordnung: PseudonymZuordnung[] | null) => void;
+  /** DSGVO-/Demo-Modus (siehe lib/pseudonym.ts): Schalterstellung und
+   *  Zuordnung echt ↔ Pseudonym der aktuellen Wache. */
+  dsgvo: DsgvoZustand;
+  /** Legt den DSGVO-Schalter um. Hat die aktuelle Wache eine Zuordnung,
+   *  werden dabei ALLE gespeicherten Lotsennamen in einem Rutsch getauscht
+   *  (an = Pseudonyme, aus = echte Namen); ohne Zuordnung merkt sich der
+   *  Schalter nur die Wahl für die nächste Wache-Übernahme. */
+  setDsgvoSchalter: (an: boolean) => void;
+  /** Übersetzt einen Namen aus den Stores in den echten Namen — nur im
+   *  Pseudonym-Modus anders als die Eingabe. Für Stellen, die mit dauerhaft
+   *  echt gespeicherten Daten abgleichen (EH-Liste). */
+  echterName: (name: string) => string;
+  /** Der Name, unter dem eine Handeingabe gespeichert wird: im
+   *  Pseudonym-Modus ihr Pseudonym (siehe
+   *  lib/pseudonym.ts::pseudonymisiereEingaben), sonst die Eingabe selbst.
+   *  Die Lotsen-Mutatoren dieses Context wenden das selbst an — direkt
+   *  aufrufen müssen es nur Stellen, die Namen AUSSERHALB der Stores halten
+   *  (Entwurf der Fahrt-Planung). */
+  nameFuerEingabe: (name: string) => string;
   /** HW-Paar Brunsbüttel (Settings) für die matrixbasierte Brb-Prognose der
    *  HH-Jobs. Ohne HW_1 rechnen alle HH-Jobs mit den festen Offsets. */
   hwBrb: HwBrbEingabe;
@@ -202,6 +230,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [hwBrb, setHwBrbState] = useState<HwBrbEingabe>(() => ladeHwBrb());
   const [vorschau, setVorschauState] = useState<boolean>(() => ladeVorschauAktiv());
   const [ehListe, setEhListeState] = useState<EhListe>(() => ladeEhListe());
+  const [dsgvo, setDsgvo] = useState<DsgvoZustand>(() => ladeDsgvo());
 
   const setVorschau = useCallback((aktiv: boolean) => {
     setVorschauState(aktiv);
@@ -252,6 +281,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => speichereSeestationLotsen(seestationLotsen), [seestationLotsen]);
   useEffect(() => speichereSeeAbteilungen(seeAbteilungen), [seeAbteilungen]);
   useEffect(() => speichereVerbrauchteVNrn(verbrauchteVNrn), [verbrauchteVNrn]);
+  useEffect(() => speichereDsgvo(dsgvo), [dsgvo]);
+
+  // Ein anderes Fenster/Tab hat den DSGVO-Schalter umgelegt oder eine Wache
+  // übernommen: dieses Fenster hält dann noch die jeweils anderen Namen und
+  // würde sie beim nächsten Speichern zurückschreiben. Deshalb neu laden.
+  // Das Ereignis feuert nur in FREMDEN Fenstern; die Stores schreibt das
+  // andere Fenster vor diesem Schlüssel, beim Eintreffen ist also alles da.
+  useEffect(() => {
+    const beiFremdAenderung = (e: StorageEvent) => {
+      if (e.key === DSGVO_KEY && e.newValue !== e.oldValue) window.location.reload();
+    };
+    window.addEventListener("storage", beiFremdAenderung);
+    return () => window.removeEventListener("storage", beiFremdAenderung);
+  }, []);
 
   const addJob = useCallback((job: JobEintrag) => {
     const id = naechsteJobId.current!;
@@ -276,15 +319,39 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
   const deleteJob = useCallback((id: number) => setJobs((prev) => prev.filter((j) => j.id !== id)), []);
 
+  // DSGVO-/Pseudonym-Modus: Namen, die von Hand in die Stores kommen, werden
+  // sofort getauscht (Regeln siehe lib/pseudonym.ts::pseudonymisiereEingaben)
+  // — sonst stünde ein echter Name zwischen den Pseudonymen. Bereits
+  // gespeicherte Namen sind im Pseudonym-Modus vergebene Pseudonyme und
+  // laufen unverändert durch. Außerhalb des Modus: null (nichts zu tun).
+  // Je Bedienschritt genau ein Aufruf — die Zuordnung wird hier mit dem
+  // Stand des letzten Renders fortgeschrieben.
+  const fuerEingabe = useCallback(
+    (namen: string[]): Umbenenner | null => {
+      if (!dsgvo.schalter || dsgvo.zuordnung === null) return null;
+      const { zuordnung, umbenennen } = pseudonymisiereEingaben(dsgvo.zuordnung, namen, Math.random);
+      if (zuordnung !== dsgvo.zuordnung) setDsgvo({ schalter: true, zuordnung });
+      return umbenennen;
+    },
+    [dsgvo],
+  );
+  const nameFuerEingabe = useCallback((name: string) => fuerEingabe([name])?.(name) ?? name, [fuerEingabe]);
+
   // nachIndex: Original-Index, hinter dem der neue Lotse eingefügt wird
   // (-1 = ganz an den Anfang, undefined = ans Ende — siehe lib/lotsenOrdnung.ts).
   const addLotse = useCallback(
-    (lotse: LotsenEintrag, nachIndex?: number) => setLotsen((prev) => fuegeLotseEin(prev, lotse, nachIndex)),
-    [],
+    (lotse: LotsenEintrag, nachIndex?: number) => {
+      const eintrag = { ...lotse, name: nameFuerEingabe(lotse.name) };
+      setLotsen((prev) => fuegeLotseEin(prev, eintrag, nachIndex));
+    },
+    [nameFuerEingabe],
   );
   const updateLotse = useCallback(
-    (index: number, lotse: LotsenEintrag) => setLotsen((prev) => prev.map((l, i) => (i === index ? lotse : l))),
-    [],
+    (index: number, lotse: LotsenEintrag) => {
+      const eintrag = { ...lotse, name: nameFuerEingabe(lotse.name) };
+      setLotsen((prev) => prev.map((l, i) => (i === index ? eintrag : l)));
+    },
+    [nameFuerEingabe],
   );
   const deleteLotse = useCallback((index: number) => setLotsen((prev) => prev.filter((_, i) => i !== index)), []);
   const tauscheLotsen = useCallback(
@@ -295,7 +362,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     (quellIndex: number, zielIndex: number) => setLotsen((prev) => verschiebeHinter(prev, quellIndex, zielIndex)),
     [],
   );
-  const setLotsenListe = useCallback((liste: LotsenEintrag[]) => setLotsen(liste), []);
+  const setLotsenListe = useCallback(
+    (liste: LotsenEintrag[]) => {
+      const umbenennen = fuerEingabe(liste.map((l) => l.name));
+      setLotsen(umbenennen ? liste.map((l) => ({ ...l, name: umbenennen(l.name) })) : liste);
+    },
+    [fuerEingabe],
+  );
 
   const teileAb = useCallback((abteilung: Omit<Abteilung, "id">, lotsenIndex: number) => {
     setAbteilungen((prev) => {
@@ -365,15 +438,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const deleteSeeSchiff = useCallback((id: number) => setSeeSchiffe((prev) => prev.filter((s) => s.id !== id)), []);
   const ersetzeSeeSchiffe = useCallback((schiffe: SeeSchiff[]) => setSeeSchiffe(schiffe), []);
 
-  const addSeestationLotse = useCallback((lotse: Omit<SeestationLotse, "id">) => {
-    setSeestationLotsen((prev) => {
-      const id = prev.reduce((max, l) => Math.max(max, l.id), 0) + 1;
-      return [...prev, { ...lotse, id }];
-    });
-  }, []);
-  const updateSeestationLotse = useCallback((id: number, aenderung: Partial<SeestationLotse>) => {
-    setSeestationLotsen((prev) => prev.map((l) => (l.id === id ? { ...l, ...aenderung, id } : l)));
-  }, []);
+  const addSeestationLotse = useCallback(
+    (lotse: Omit<SeestationLotse, "id">) => {
+      const eintrag = { ...lotse, name: nameFuerEingabe(lotse.name) };
+      setSeestationLotsen((prev) => {
+        const id = prev.reduce((max, l) => Math.max(max, l.id), 0) + 1;
+        return [...prev, { ...eintrag, id }];
+      });
+    },
+    [nameFuerEingabe],
+  );
+  const updateSeestationLotse = useCallback(
+    (id: number, aenderung: Partial<SeestationLotse>) => {
+      const eintrag = aenderung.name === undefined ? aenderung : { ...aenderung, name: nameFuerEingabe(aenderung.name) };
+      setSeestationLotsen((prev) => prev.map((l) => (l.id === id ? { ...l, ...eintrag, id } : l)));
+    },
+    [nameFuerEingabe],
+  );
   const deleteSeestationLotse = useCallback(
     (id: number) => setSeestationLotsen((prev) => prev.filter((l) => l.id !== id)),
     [],
@@ -450,6 +531,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     // Schnappschuss würden sich sonst auf die gerade geleerten Listen
     // beziehen.
     loescheFahrtPlanung();
+    // Die Pseudonym-Zuordnung gehört zu den gerade geleerten Namen — die
+    // Schalterstellung selbst bleibt als Wahl für die nächste Übernahme.
+    setDsgvo((prev) => ({ ...prev, zuordnung: null }));
     // Zeitrechnungs-Kachel: Session-Overrides und Moduswahl gehören zur
     // Wache — Reset und "Neue Wache" stellen die Standardwerte wieder her.
     setZeitModus("automatisch");
@@ -464,7 +548,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     speichereANrZaehler(1000);
   }, [letzteVNr, setHwBrb]);
 
-  const importiereWache = useCallback((daten: WachImportDaten) => {
+  const importiereWache = useCallback((daten: WachImportDaten, zuordnung: PseudonymZuordnung[] | null) => {
+    setDsgvo((prev) => ({ ...prev, zuordnung }));
     let jobId = naechsteJobId.current!;
     setJobs(daten.jobs.map((j) => ({ ...j, id: jobId++ })));
     naechsteJobId.current = jobId;
@@ -489,6 +574,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
       speichereVNrStart(daten.letzteVNr + 1);
     }
   }, []);
+
+  const setDsgvoSchalter = useCallback(
+    (an: boolean) => {
+      if (dsgvo.zuordnung === null || an === dsgvo.schalter) {
+        setDsgvo((prev) => ({ ...prev, schalter: an }));
+        return;
+      }
+      // Beim Einschalten bekommt jeder Name ohne Eintrag ein neues Pseudonym
+      // (nachträglich angelegte oder umbenannte Lotsen) — sonst bliebe ein
+      // echter Name im Pseudonym-Modus sichtbar.
+      const zuordnung = an
+        ? erweitereZuordnung(
+            dsgvo.zuordnung,
+            [...namenInStores({ lotsen, abteilungen, seestationLotsen, seeAbteilungen }), ...namenInFahrtPlanung()],
+            Math.random,
+          )
+        : dsgvo.zuordnung;
+      const umbenennen = an ? zuPseudonym(zuordnung) : zuEcht(zuordnung);
+      setLotsen((prev) => prev.map((l) => ({ ...l, name: umbenennen(l.name) })));
+      setAbteilungen((prev) => prev.map((a) => ({ ...a, lotsenName: umbenennen(a.lotsenName) })));
+      setSeestationLotsen((prev) => prev.map((l) => ({ ...l, name: umbenennen(l.name) })));
+      setSeeAbteilungen((prev) => prev.map((a) => ({ ...a, lotsenName: umbenennen(a.lotsenName) })));
+      // Entwurf und Rückgängig-Schnappschuss der Fahrt-Planung liegen
+      // außerhalb des Context — der Schalter sitzt auf der Wachbeginn-Seite,
+      // die Fahrt-Planungs-Seite ist dabei nie geöffnet.
+      benenneFahrtPlanungUm(umbenennen);
+      setDsgvo({ schalter: an, zuordnung });
+    },
+    [dsgvo, lotsen, abteilungen, seestationLotsen, seeAbteilungen],
+  );
+
+  const echterName = useCallback(
+    (name: string) => (dsgvo.schalter && dsgvo.zuordnung !== null ? zuEcht(dsgvo.zuordnung)(name) : name),
+    [dsgvo],
+  );
 
   return (
     <DataContext.Provider
@@ -540,6 +660,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         macheSeeAbteilungRueckgaengig,
         resetAlles,
         importiereWache,
+        dsgvo,
+        setDsgvoSchalter,
+        echterName,
+        nameFuerEingabe,
         ehListe,
         setEhListe,
       }}
