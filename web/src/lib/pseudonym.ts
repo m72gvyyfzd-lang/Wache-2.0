@@ -28,7 +28,8 @@ export interface PseudonymZuordnung {
  *  die Wache wurde ohne DSGVO-Schalter übernommen — es gibt nichts zu
  *  tauschen, der Schalter merkt sich dann nur die Wahl für die nächste
  *  Übernahme. Mit Zuordnung gilt: die Stores enthalten genau dann
- *  Pseudonyme, wenn `schalter` an ist. */
+ *  Pseudonyme, wenn `schalter` an ist — auch Handeingaben werden dann
+ *  sofort getauscht (siehe pseudonymisiereEingaben). */
 export interface DsgvoZustand {
   schalter: boolean;
   zuordnung: PseudonymZuordnung[] | null;
@@ -197,6 +198,33 @@ export function zuPseudonym(zuordnung: PseudonymZuordnung[]): Umbenenner {
 export function zuEcht(zuordnung: PseudonymZuordnung[]): Umbenenner {
   const tabelle = new Map(zuordnung.map((z) => [z.pseudonym, z.echt]));
   return (name) => tabelle.get(name) ?? name;
+}
+
+/**
+ * Handeingaben im Pseudonym-Modus (Schalter an, Zuordnung vorhanden) — auch
+ * dann darf kein echter Name in den Daten stehen bleiben:
+ *  - Ein Name, der bereits als Pseudonym vergeben ist, meint genau diesen
+ *    Lotsen und bleibt stehen. So lässt sich ein zurückkehrender Lotse unter
+ *    dem angezeigten Musikernamen wieder eintragen; beim Ausschalten
+ *    erscheint sein echter Name.
+ *  - Jeder andere Name gilt als echter Name: ein schon bekannter bekommt
+ *    sein bisheriges Pseudonym, ein neuer ein eigenes.
+ * Liefert die (ggf. erweiterte) Zuordnung und den Umbenenner für genau
+ * diese Eingaben.
+ */
+export function pseudonymisiereEingaben(
+  zuordnung: PseudonymZuordnung[],
+  namen: string[],
+  zufall: () => number,
+): { zuordnung: PseudonymZuordnung[]; umbenennen: Umbenenner } {
+  const vergeben = new Set(zuordnung.map((z) => z.pseudonym));
+  const erweitert = erweitereZuordnung(
+    zuordnung,
+    namen.filter((n) => !vergeben.has(n)),
+    zufall,
+  );
+  const tausch = zuPseudonym(erweitert);
+  return { zuordnung: erweitert, umbenennen: (name) => (vergeben.has(name) ? name : tausch(name)) };
 }
 
 /** Die Stores, in denen Lotsennamen stehen und die gemeinsam getauscht

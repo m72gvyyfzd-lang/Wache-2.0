@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { LOTSEN_KATEGORIEN } from "@wache/core";
 import type { SeeSchiff, SeestationLotse } from "../data/types";
 import { ausDatumUndZeit, fromLocalInput, toLocalDateInput, toLocalTimeInput } from "../lib/datetime";
+import { DsgvoHinweis } from "./DsgvoHinweis";
 import { SchiffKatSelect } from "./formShared";
 import "./JobForm.css";
 import "./SeestationModals.css";
@@ -408,6 +409,7 @@ export function SeestationLotseNeuModal({
           <input value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
       </div>
+      <DsgvoHinweis />
       <div className="job-form__row">
         <label>
           Kat.

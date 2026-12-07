@@ -267,7 +267,7 @@ export function benenneFahrtPlanungUm(umbenennen: (name: string) => string): voi
 
 /** DSGVO-/Demo-Modus: Schalterstellung + Zuordnung echt ↔ Pseudonym der
  *  aktuellen Wache (siehe lib/pseudonym.ts). */
-const DSGVO_KEY = "wache.dsgvo.v1";
+export const DSGVO_KEY = "wache.dsgvo.v1";
 
 export function ladeDsgvo(): DsgvoZustand {
   const leer: DsgvoZustand = { schalter: false, zuordnung: null };

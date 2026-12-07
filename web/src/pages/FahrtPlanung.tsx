@@ -22,6 +22,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { getAbteilzeitSettings, LOTSEN_KATEGORIEN } from "@wache/core";
+import { DsgvoHinweis } from "../components/DsgvoHinweis";
 import { FrageModal } from "../components/FrageModal";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
@@ -165,6 +166,7 @@ export function FahrtPlanung() {
     aktuelleFahrt,
     setAktuelleFahrt,
     setLotsenListe,
+    nameFuerEingabe,
   } = useData();
 
   const [gespeichert] = useState<Gespeichert>(() => ladeGespeichert());
@@ -617,8 +619,12 @@ export function FahrtPlanung() {
    *  Auswahl-Pool ausgenommen (siehe autoEingefuegtIds) — ihr eigener
    *  bestätigt-Status kommt ausschließlich aus autoBestaetigt. */
   function handleEinfuegenHinzufuegen() {
-    const name = neuName.trim();
-    if (!name) return;
+    const eingabe = neuName.trim();
+    if (!eingabe) return;
+    if (neuModus === "auto" && !Number(neuAutoRang)) return;
+    // Der Entwurf liegt außerhalb des Context — im DSGVO-Modus den Namen
+    // deshalb hier schon gegen sein Pseudonym tauschen.
+    const name = nameFuerEingabe(eingabe);
 
     if (neuModus === "auto") {
       const rang = Number(neuAutoRang);
@@ -1101,6 +1107,7 @@ export function FahrtPlanung() {
                 </select>
               </label>
             </div>
+            <DsgvoHinweis />
 
             <div className="job-form__row">
               <div className="boert-toggle boert-einfuegen-dialog__modus" role="group" aria-label="Einsortierung">

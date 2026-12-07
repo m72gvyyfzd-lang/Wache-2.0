@@ -9,6 +9,7 @@ import {
   positionAusParagraph30,
   positionFuenfterMann,
 } from "../lib/lotsenOrdnung";
+import { DsgvoHinweis } from "./DsgvoHinweis";
 import { FormActions } from "./formShared";
 import { Switch } from "./SeestationModals";
 import "./JobForm.css";
@@ -109,6 +110,7 @@ export function LotseForm({ initial, lotsen, aktuelleFahrt, onSubmit, onDelete, 
           </span>
         </label>
       </div>
+      <DsgvoHinweis />
 
       <div className="job-form__row">
         <label>
