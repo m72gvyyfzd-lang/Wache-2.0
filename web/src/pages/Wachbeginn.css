@@ -13,6 +13,18 @@
   margin-bottom: 14px;
 }
 
+/* Linke Gruppe der 1. Ebene: "Neue Wache", DSGVO-Schalter, dessen Status. */
+.wachbeginn__aktionen-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.wachbeginn__dsgvo-status {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
 /* 2. Ebene: drei PDF-Buttons + Marker-Auswahl. Dasselbe Raster wie die
    Reiter darunter, damit Buttons und Reiter exakt fluchten; `1fr` gibt
    allen Spalten dieselbe Breite, mindestens so breit wie der breiteste

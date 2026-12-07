@@ -10,7 +10,9 @@ import { FrageModal } from "../components/FrageModal";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Panel } from "../components/Panel";
+import { Switch } from "../components/SeestationModals";
 import type { PdfSeite } from "../lib/pdfExtrakt";
+import { benenneImportUm, erweitereZuordnung, namenImImport, zuPseudonym } from "../lib/pseudonym";
 import type { SeestationPdfErgebnis } from "../lib/seestationPdfParse";
 import type { TafelBrbErgebnis } from "../lib/tafelBrbParse";
 import type { ToernstaendeErgebnis } from "../lib/toernstaendeParse";
@@ -155,7 +157,7 @@ async function liesDatei(datei: File): Promise<PdfSeite[]> {
 }
 
 export function Wachbeginn() {
-  const { resetAlles, importiereWache, ehListe } = useData();
+  const { resetAlles, importiereWache, ehListe, dsgvo, setDsgvoSchalter } = useData();
   const [phase, setPhase] = useState<"start" | "upload" | "fertig">("start");
   const [frageOffen, setFrageOffen] = useState(false);
   const [tab, setTab] = useState<"tafel" | "seestation" | "toernstaende" | "auswertung">("tafel");
@@ -238,10 +240,30 @@ export function Wachbeginn() {
   function handleUebernehmen() {
     if (!auswertung) return;
     resetAlles();
-    importiereWache(auswertung);
+    if (dsgvo.schalter) {
+      // DSGVO-Schalter: alle Namensabgleiche (EH-Liste, Marker, Törnstände)
+      // sind in der Auswertung bereits auf den echten Namen gelaufen — erst
+      // das fertige Ergebnis wird pseudonymisiert übernommen.
+      const zuordnung = erweitereZuordnung([], namenImImport(auswertung), Math.random);
+      importiereWache(benenneImportUm(auswertung, zuPseudonym(zuordnung)), zuordnung);
+    } else {
+      importiereWache(auswertung, null);
+    }
     setFrageOffen(false);
     setPhase("fertig");
   }
+
+  // Kurzer Status neben dem DSGVO-Schalter: ohne Zuordnung (Wache ohne
+  // Schalter übernommen) tauscht er nichts, sondern gilt erst für die
+  // nächste Übernahme — das soll man ihm ansehen.
+  const dsgvoStatus =
+    dsgvo.zuordnung !== null
+      ? dsgvo.schalter
+        ? "Pseudonyme aktiv"
+        : "echte Namen sichtbar"
+      : dsgvo.schalter
+        ? "gilt ab der nächsten Übernahme"
+        : "";
 
   return (
     <div>
@@ -254,9 +276,19 @@ export function Wachbeginn() {
       <Panel>
         <div className="wachbeginn__kachel">
         <div className="wachbeginn__aktionen">
-          <button type="button" className="btn btn--accent" onClick={handleNeueWache} data-testid="neue-wache">
-            Neue Wache
-          </button>
+          <div className="wachbeginn__aktionen-links">
+            <button type="button" className="btn btn--accent" onClick={handleNeueWache} data-testid="neue-wache">
+              Neue Wache
+            </button>
+            <span data-testid="dsgvo-schalter">
+              <Switch label="DSGVO" checked={dsgvo.schalter} onChange={setDsgvoSchalter} />
+            </span>
+            {dsgvoStatus !== "" && (
+              <span className="wachbeginn__dsgvo-status" data-testid="dsgvo-status">
+                {dsgvoStatus}
+              </span>
+            )}
+          </div>
           {phase === "upload" && (
             <button
               type="button"
